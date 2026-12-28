@@ -1,0 +1,227 @@
+export type MemoryTier = "working" | "episodic" | "semantic" | "procedural";
+
+export type MemoryStatus = "active" | "superseded" | "archived" | "invalidated";
+
+export type SourceAuthority = "user_explicit" | "verified_code" | "agent_inferred";
+
+export type EmbeddingStatus = "ready" | "pending" | "skipped";
+
+export type EntityType = "file" | "symbol" | "error_code" | "topic";
+
+export type MemoryEdgeType =
+  | "MODIFIES_FILE"
+  | "MENTIONS_SYMBOL"
+  | "SUPERSEDES"
+  | "CONFLICTS_WITH"
+  | "CONSOLIDATED_FROM";
+
+export interface ResolvedRepoIdentity {
+  repoId: string;
+  canonicalRoot: string;
+  displayName: string;
+  gitRemote?: string;
+  resolutionSource: "explicit_arg" | "mcp_root" | "process_cwd";
+}
+
+export interface MemoryInputEntry {
+  content: string;
+  tier: MemoryTier;
+  topicKey?: string;
+  filePaths?: string[];
+  symbols?: string[];
+  tags?: string[];
+  sourceAuthority?: SourceAuthority;
+  supersedesIds?: string[];
+  ttlHours?: number;
+}
+
+export interface IngestedMemoryEvent {
+  repoId: string;
+  sessionId?: string;
+  timestamp: string;
+  rawContent: string;
+  normalizedContent: string;
+  contentHash: string;
+  estimatedTokens: number;
+  tier: MemoryTier;
+  topicKey?: string;
+  filePaths: string[];
+  symbols: string[];
+  errorCodes: string[];
+  tags: string[];
+  sourceAuthority: SourceAuthority;
+  supersedesIds: string[];
+  ttlHours?: number;
+}
+
+export interface ClassifiedMemoryCandidate extends IngestedMemoryEvent {
+  validityScore: number;
+  expiresAt: string | null;
+  requiresEmbedding: boolean;
+}
+
+export interface MemoryRecord {
+  id: string;
+  repoId: string;
+  sessionId: string | null;
+  tier: MemoryTier;
+  status: MemoryStatus;
+  topicKey: string | null;
+  content: string;
+  contentHash: string;
+  tokenCount: number;
+  sourceAuthority: SourceAuthority;
+  validityScore: number;
+  conflictFlagged: boolean;
+  supersededBy: string | null;
+  filePaths: string[];
+  symbols: string[];
+  tags: string[];
+  embeddingStatus: EmbeddingStatus;
+  accessCount: number;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string | null;
+}
+
+export interface DetectedConflict {
+  newMemoryId?: string;
+  existingMemoryId: string;
+  existingContent: string;
+  existingTopicKey: string | null;
+  existingAuthority: SourceAuthority;
+  similarity: number;
+  sharedFiles: string[];
+  reason: "same_topic_key" | "high_vector_and_entity_overlap" | "authority_mismatch";
+  autoSuperseded: boolean;
+}
+
+export interface ConflictAnalysisResult {
+  exactDuplicateOfId: string | null;
+  idsToAutoSupersede: string[];
+  ambiguousConflicts: DetectedConflict[];
+}
+
+export interface StoredEntryReceipt {
+  id: string;
+  tier: MemoryTier;
+  action: "inserted" | "deduplicated" | "superseded_existing";
+  supersededIds: string[];
+  embeddingStatus: EmbeddingStatus;
+}
+
+export interface StoreBatchResult {
+  repoId: string;
+  stored: StoredEntryReceipt[];
+  conflicts: Array<{
+    newId: string;
+    existingId: string;
+    similarity: number;
+    reason: string;
+  }>;
+  embeddingModeUsed: "onnx-ready" | "bm25-deferred";
+}
+
+export interface RetrievalQuery {
+  repoId: string;
+  query: string;
+  activeFiles?: string[];
+  tiers?: MemoryTier[];
+  maxTokens: number;
+  includeHistory?: boolean;
+  sessionId?: string;
+}
+
+export interface RetrievedMemoryItem {
+  id: string;
+  tier: MemoryTier;
+  status: MemoryStatus;
+  score: number;
+  topicKey: string | null;
+  content: string;
+  filePaths: string[];
+  symbols: string[];
+  sourceAuthority: SourceAuthority;
+  updatedAt: string;
+  tokenCount: number;
+  conflictWarning?: string;
+}
+
+export interface RetrievalResult {
+  repoId: string;
+  tokensUsed: number;
+  maxTokens: number;
+  omittedCount: number;
+  retrievalMode: "hybrid-onnx-bm25" | "lexical-bm25-graph";
+  cacheHit: boolean;
+  items: RetrievedMemoryItem[];
+}
+
+export type ConflictResolutionStrategy = "keep_winner" | "merge" | "invalidate_all";
+
+export interface ResolveConflictInput {
+  repoId: string;
+  winningId?: string;
+  losingIds: string[];
+  resolution: ConflictResolutionStrategy;
+  mergedContent?: string;
+  mergedTier?: MemoryTier;
+  mergedTopicKey?: string;
+  reason?: string;
+}
+
+export interface ResolveConflictResult {
+  repoId: string;
+  resolvedCount: number;
+  activeId: string | null;
+  archivedIds: string[];
+  auditTimestamp: string;
+}
+
+export type PruneStrategy = "standard" | "aggressive" | "prepare_consolidation";
+
+export interface ConsolidationCandidateCluster {
+  clusterKey: string;
+  episodicIds: string[];
+  filePaths: string[];
+  combinedPreview: string;
+  estimatedSavedTokens: number;
+}
+
+export interface PruneResult {
+  repoId: string;
+  dryRun: boolean;
+  strategy: PruneStrategy;
+  expiredArchived: number;
+  duplicatesMerged: number;
+  decayedArchived: number;
+  pendingEmbeddingsBackfilled: number;
+  consolidationCandidates: ConsolidationCandidateCluster[];
+}
+
+export interface RepoStatusReport {
+  repoId: string;
+  canonicalRoot: string;
+  dbPath: string;
+  dbSizeBytes: number;
+  sqliteVecEnabled: boolean;
+  dataVersion: number;
+  countsByTier: Record<MemoryTier, number>;
+  supersededCount: number;
+  archivedCount: number;
+  pendingEmbeddingsCount: number;
+  unresolvedConflictsCount: number;
+  hotCache: {
+    entries: number;
+    hits: number;
+    misses: number;
+    hitRate: number;
+  };
+  embeddingEngine: {
+    configuredMode: "onnx" | "bm25-only";
+    modelId: string;
+    dimensions: number;
+    runtimeState: "unloaded" | "loading" | "ready" | "disabled" | "error";
+    loadedInRam: boolean;
+  };
+}

@@ -1,0 +1,151 @@
+import type {
+  ClassifiedMemoryCandidate,
+  ConsolidationCandidateCluster,
+  MemoryEdgeType,
+  MemoryRecord,
+  MemoryStatus,
+  MemoryTier,
+  ResolvedRepoIdentity,
+} from "../types/memory.js";
+
+export interface VectorSearchHit {
+  memoryId: string;
+  similarity: number;
+}
+
+export interface LexicalSearchHit {
+  memoryId: string;
+  bm25Rank: number;
+}
+
+export interface PersistMemoryInput {
+  id: string;
+  candidate: ClassifiedMemoryCandidate;
+  vector: Float32Array | null;
+  supersedeIds: string[];
+  conflictWithIds: string[];
+}
+
+export interface StorageStatsSnapshot {
+  dbPath: string;
+  dbSizeBytes: number;
+  sqliteVecEnabled: boolean;
+  dataVersion: number;
+  countsByTier: Record<MemoryTier, number>;
+  supersededCount: number;
+  archivedCount: number;
+  pendingEmbeddingsCount: number;
+  unresolvedConflictsCount: number;
+}
+
+/**
+ * Local-First, Cloud-Ready Storage Adapter Contract.
+ *
+ * Default implementation uses embedded `node:sqlite` + `FTS5` + `sqlite-vec` per repository.
+ * Can be swapped with a remote Postgres/pgvector, Supabase, or Turso adapter without
+ * altering any of the 6 memory pipeline stages.
+ */
+export interface IMemoryStorageAdapter {
+  readonly repoId: string;
+  readonly canonicalRoot: string;
+
+  /**
+   * Reads SQLite `PRAGMA data_version` (or remote revision counter) to detect external
+   * mutations from sibling IDE windows and invalidate stale in-memory LRU cache entries.
+   */
+  getDataVersion(): number;
+
+  findByContentHash(contentHash: string): MemoryRecord | null;
+  findActiveByTopicKey(topicKey: string): MemoryRecord[];
+  getMemoriesByIds(ids: readonly string[]): MemoryRecord[];
+
+  listMemories(filter?: {
+    statuses?: MemoryStatus[];
+    tiers?: MemoryTier[];
+    sessionId?: string;
+    conflictOnly?: boolean;
+    limit?: number;
+  }): MemoryRecord[];
+
+  /**
+   * Atomically persists a classified memory, updates FTS5, vector index, knowledge graph
+   * entities/edges, and supersedes/flags older records in a single ACID transaction.
+   */
+  persistAtomic(input: PersistMemoryInput): MemoryRecord;
+
+  touchMemoryAccess(ids: readonly string[], timestamp?: string): void;
+
+  /**
+   * Dense KNN search using `sqlite-vec` (or exact Float32Array cosine fallback).
+   */
+  searchVector(
+    queryVector: Float32Array,
+    options: {
+      limit: number;
+      tiers?: MemoryTier[];
+      includeHistory?: boolean;
+    }
+  ): VectorSearchHit[];
+
+  /**
+   * Sparse BM25 full-text search over content, topic_key, file_paths, and code symbols.
+   */
+  searchLexical(
+    queryText: string,
+    options: {
+      limit: number;
+      tiers?: MemoryTier[];
+      includeHistory?: boolean;
+    }
+  ): LexicalSearchHit[];
+
+  /**
+   * 1-hop knowledge graph lookup returning active memory IDs linked to given files or symbols.
+   */
+  findMemoriesByEntities(
+    filePaths: readonly string[],
+    symbols: readonly string[],
+    includeHistory?: boolean
+  ): string[];
+
+  /**
+   * Explicitly updates memory status (`superseded`, `archived`, `invalidated`) and logs audit trail.
+   */
+  transitionStatuses(
+    ids: readonly string[],
+    newStatus: MemoryStatus,
+    options?: {
+      supersededBy?: string | null;
+      clearConflictFlag?: boolean;
+      reason?: string;
+    }
+  ): number;
+
+  clearConflictFlag(id: string, reason?: string): void;
+
+  linkMemories(sourceId: string, targetId: string, edgeType: MemoryEdgeType): void;
+
+  /**
+   * Incremental indexing support: fetches active records still waiting for vector embeddings
+   * (`embedding_status = 'pending'`).
+   */
+  listPendingEmbeddings(limit: number): MemoryRecord[];
+
+  updateEmbedding(memoryId: string, vector: Float32Array): void;
+
+  /**
+   * Maintenance & pruning operations (Stage 5).
+   */
+  archiveExpiredMemories(nowIso: string, dryRun: boolean): number;
+  deduplicateActiveMemories(dryRun: boolean): number;
+  archiveDecayedEpisodicMemories(cutoffIso: string, maxAccessCount: number, dryRun: boolean): number;
+  findEpisodicConsolidationClusters(minClusterSize: number): ConsolidationCandidateCluster[];
+
+  getStats(): StorageStatsSnapshot;
+  close(): void;
+}
+
+export interface IStoragePool {
+  getAdapter(identity: ResolvedRepoIdentity): IMemoryStorageAdapter;
+  closeAll(): void;
+}

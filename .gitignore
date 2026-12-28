@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.db
+*.db-wal
+*.db-shm
+.rex-memory/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+*.tmp
+*.tsbuildinfo
+coverage/
+verdictgate-report*.json

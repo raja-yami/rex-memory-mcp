@@ -1,0 +1,1144 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import * as sqliteVec from "sqlite-vec";
+import { logger } from "../../core/logger.js";
+import { normalizeRelativeFilePath } from "../../core/repo-resolver.js";
+import { estimateTokens } from "../../core/token-budget.js";
+import type {
+  ConsolidationCandidateCluster,
+  EmbeddingStatus,
+  EntityType,
+  MemoryEdgeType,
+  MemoryRecord,
+  MemoryStatus,
+  MemoryTier,
+  SourceAuthority,
+} from "../../types/memory.js";
+import type {
+  IMemoryStorageAdapter,
+  LexicalSearchHit,
+  PersistMemoryInput,
+  StorageStatsSnapshot,
+  VectorSearchHit,
+} from "../interfaces.js";
+import {
+  buildVecTableDdl,
+  CORE_SQLITE_DDL,
+  CURRENT_SQLITE_SCHEMA_VERSION,
+  MEMORIES_FTS_DDL,
+} from "./schema.js";
+
+export interface SqliteAdapterOptions {
+  repoId: string;
+  canonicalRoot: string;
+  dbPath: string;
+  embeddingDims: number;
+  busyTimeoutMs: number;
+  cacheSizeKib: number;
+}
+
+type SqlRow = Record<string, SQLOutputValue>;
+
+export class SqliteStorageAdapter implements IMemoryStorageAdapter {
+  public readonly repoId: string;
+  public readonly canonicalRoot: string;
+
+  private readonly dbPath: string;
+  private readonly embeddingDims: number;
+  private readonly db: DatabaseSync;
+  private sqliteVecEnabled = false;
+  private closed = false;
+
+  constructor(options: SqliteAdapterOptions) {
+    this.repoId = options.repoId;
+    this.canonicalRoot = options.canonicalRoot;
+    this.dbPath = options.dbPath;
+    this.embeddingDims = options.embeddingDims;
+
+    fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
+
+    this.db = new DatabaseSync(this.dbPath, { allowExtension: true });
+
+    try {
+      sqliteVec.load(this.db);
+      this.sqliteVecEnabled = true;
+    } catch (err) {
+      this.sqliteVecEnabled = false;
+      logger.warn(
+        `sqlite-vec native extension unavailable for repo '${this.repoId}'; falling back to exact Float32Array scan.`,
+        err
+      );
+    } finally {
+      try {
+        this.db.enableLoadExtension(false);
+      } catch (lockErr) {
+        logger.debug("SQLite extension loader already disabled", lockErr);
+      }
+    }
+
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA busy_timeout = ${Math.max(500, Math.floor(options.busyTimeoutMs))};
+      PRAGMA synchronous = NORMAL;
+      PRAGMA temp_store = MEMORY;
+      PRAGMA foreign_keys = ON;
+      PRAGMA cache_size = -${Math.max(2000, Math.floor(options.cacheSizeKib))};
+    `);
+
+    this.db.exec(CORE_SQLITE_DDL);
+    this.ensureSchemaMigrations();
+
+    if (this.sqliteVecEnabled) {
+      try {
+        this.db.exec(buildVecTableDdl(this.embeddingDims));
+      } catch (err) {
+        logger.warn(
+          "Failed creating vec0 table (possible dimension change); falling back to Float32Array scan.",
+          err
+        );
+        this.sqliteVecEnabled = false;
+      }
+    }
+  }
+
+  public getDataVersion(): number {
+    const row = this.db.prepare("PRAGMA data_version").get();
+    return Number(row?.data_version ?? 0);
+  }
+
+  public findByContentHash(contentHash: string): MemoryRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE repo_id = ? AND content_hash = ? AND status = 'active'
+         ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(this.repoId, contentHash);
+    return row ? mapRowToRecord(row) : null;
+  }
+
+  public findActiveByTopicKey(topicKey: string): MemoryRecord[] {
+    const normalizedTopic = topicKey.trim().toLowerCase();
+    if (!normalizedTopic) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE repo_id = ? AND status = 'active' AND lower(topic_key) = ?
+         ORDER BY updated_at DESC`
+      )
+      .all(this.repoId, normalizedTopic);
+    return rows.map(mapRowToRecord);
+  }
+
+  public getMemoriesByIds(ids: readonly string[]): MemoryRecord[] {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(`SELECT * FROM memories WHERE repo_id = ? AND id IN (${placeholders})`)
+      .all(this.repoId, ...ids);
+    return rows.map(mapRowToRecord);
+  }
+
+  public listMemories(filter?: {
+    statuses?: MemoryStatus[];
+    tiers?: MemoryTier[];
+    sessionId?: string;
+    conflictOnly?: boolean;
+    limit?: number;
+  }): MemoryRecord[] {
+    const clauses: string[] = ["repo_id = ?"];
+    const params: Array<string | number> = [this.repoId];
+
+    if (filter?.statuses && filter.statuses.length > 0) {
+      clauses.push(`status IN (${filter.statuses.map(() => "?").join(", ")})`);
+      params.push(...filter.statuses);
+    }
+
+    if (filter?.tiers && filter.tiers.length > 0) {
+      clauses.push(`tier IN (${filter.tiers.map(() => "?").join(", ")})`);
+      params.push(...filter.tiers);
+    }
+
+    if (filter?.sessionId) {
+      clauses.push("session_id = ?");
+      params.push(filter.sessionId);
+    }
+
+    if (filter?.conflictOnly) {
+      clauses.push("conflict_flagged = 1");
+    }
+
+    const limit = Math.max(1, Math.min(filter?.limit ?? 100, 1000));
+    params.push(limit);
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY updated_at DESC
+         LIMIT ?`
+      )
+      .all(...params);
+
+    return rows.map(mapRowToRecord);
+  }
+
+  public persistAtomic(input: PersistMemoryInput): MemoryRecord {
+    const { id, candidate, vector, supersedeIds, conflictWithIds } = input;
+    const normalizedVec = vector ? normalizeL2(vector) : null;
+    const embeddingStatus: EmbeddingStatus = normalizedVec
+      ? "ready"
+      : candidate.requiresEmbedding
+        ? "pending"
+        : "skipped";
+    const vecBytes = normalizedVec ? float32ToBytes(normalizedVec) : null;
+    const hasConflict = conflictWithIds.length > 0 ? 1 : 0;
+    const now = candidate.timestamp;
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO memories (
+            id, repo_id, session_id, tier, status, topic_key, content, content_hash,
+            token_count, source_authority, validity_score, conflict_flagged, superseded_by,
+            file_paths_json, symbols_json, tags_json, embedding_status, embedding_blob,
+            access_count, created_at, updated_at, expires_at
+          ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+        )
+        .run(
+          id,
+          this.repoId,
+          candidate.sessionId ?? null,
+          candidate.tier,
+          candidate.topicKey ?? null,
+          candidate.normalizedContent,
+          candidate.contentHash,
+          candidate.estimatedTokens,
+          candidate.sourceAuthority,
+          candidate.validityScore,
+          hasConflict,
+          JSON.stringify(candidate.filePaths),
+          JSON.stringify(candidate.symbols),
+          JSON.stringify(candidate.tags),
+          embeddingStatus,
+          vecBytes,
+          now,
+          now,
+          candidate.expiresAt
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO memories_fts (
+            memory_id, topic_key, symbols_text, file_paths_text, tags_text, content
+          ) VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          candidate.topicKey ?? "",
+          candidate.symbols.join(" "),
+          candidate.filePaths.join(" "),
+          candidate.tags.join(" "),
+          candidate.normalizedContent
+        );
+
+      if (this.sqliteVecEnabled && vecBytes) {
+        this.db.prepare("DELETE FROM memories_vec WHERE memory_id = ?").run(id);
+        this.db
+          .prepare("INSERT INTO memories_vec (memory_id, embedding) VALUES (?, ?)")
+          .run(id, vecBytes);
+      }
+
+      for (const filePath of candidate.filePaths) {
+        const entityId = this.upsertEntity("file", filePath.toLowerCase());
+        this.insertMemoryEntity(id, entityId, "MODIFIES_FILE");
+      }
+      for (const sym of candidate.symbols) {
+        const entityId = this.upsertEntity("symbol", sym.toLowerCase());
+        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL");
+      }
+      for (const errCode of candidate.errorCodes) {
+        const entityId = this.upsertEntity("error_code", errCode.toLowerCase());
+        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL");
+      }
+      if (candidate.topicKey) {
+        const entityId = this.upsertEntity("topic", candidate.topicKey.toLowerCase());
+        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL");
+      }
+
+      if (supersedeIds.length > 0) {
+        this.transitionStatusesInternal(supersedeIds, "superseded", {
+          supersededBy: id,
+          clearConflictFlag: true,
+          reason: "Automatically superseded by newer authoritative memory",
+          timestamp: now,
+        });
+        for (const oldId of supersedeIds) {
+          this.insertEdge(id, oldId, "SUPERSEDES", now);
+        }
+      }
+
+      if (conflictWithIds.length > 0) {
+        const flagStmt = this.db.prepare(
+          `UPDATE memories SET conflict_flagged = 1, updated_at = ? WHERE repo_id = ? AND id = ?`
+        );
+        for (const existingId of conflictWithIds) {
+          flagStmt.run(now, this.repoId, existingId);
+          this.insertEdge(id, existingId, "CONFLICTS_WITH", now);
+          this.insertAudit(
+            id,
+            "CONFLICT_DETECTED",
+            null,
+            "active",
+            existingId,
+            "Ambiguous semantic overlap detected during store",
+            now
+          );
+        }
+      }
+
+      this.insertAudit(id, "CREATED", null, "active", null, `Tier=${candidate.tier}`, now);
+    });
+
+    const created = this.getMemoriesByIds([id])[0];
+    if (!created) {
+      throw new Error(`Failed reading back persisted memory '${id}'`);
+    }
+    return created;
+  }
+
+  public touchMemoryAccess(ids: readonly string[], timestamp = new Date().toISOString()): void {
+    if (ids.length === 0) return;
+    const placeholders = ids.map(() => "?").join(", ");
+    this.db
+      .prepare(
+        `UPDATE memories
+         SET access_count = access_count + 1
+         WHERE repo_id = ? AND id IN (${placeholders})`
+      )
+      .run(this.repoId, ...ids);
+    void timestamp;
+  }
+
+  public searchVector(
+    queryVector: Float32Array,
+    options: {
+      limit: number;
+      tiers?: MemoryTier[];
+      includeHistory?: boolean;
+    }
+  ): VectorSearchHit[] {
+    const normQuery = normalizeL2(queryVector);
+    const limit = Math.max(1, Math.min(options.limit, 100));
+
+    if (this.sqliteVecEnabled) {
+      const overfetch = Math.min(250, limit * 4);
+      const vecRows = this.db
+        .prepare(
+          `SELECT memory_id, distance
+           FROM memories_vec
+           WHERE embedding MATCH ? AND k = ?
+           ORDER BY distance ASC`
+        )
+        .all(float32ToBytes(normQuery), overfetch);
+
+      if (vecRows.length === 0) return [];
+
+      const candidateIds = vecRows.map((r) => String(r.memory_id));
+      const placeholders = candidateIds.map(() => "?").join(", ");
+      const filterClauses = [`repo_id = ?`, `id IN (${placeholders})`];
+      const params: string[] = [this.repoId, ...candidateIds];
+
+      if (!options.includeHistory) {
+        filterClauses.push(`status = 'active'`);
+      }
+      if (options.tiers && options.tiers.length > 0) {
+        filterClauses.push(`tier IN (${options.tiers.map(() => "?").join(", ")})`);
+        params.push(...options.tiers);
+      }
+
+      const allowedRows = this.db
+        .prepare(`SELECT id FROM memories WHERE ${filterClauses.join(" AND ")}`)
+        .all(...params);
+      const allowedSet = new Set(allowedRows.map((r) => String(r.id)));
+
+      const results: VectorSearchHit[] = [];
+      for (const row of vecRows) {
+        const memoryId = String(row.memory_id);
+        if (!allowedSet.has(memoryId)) continue;
+        const d = Number(row.distance);
+        const cosine = Math.max(-1, Math.min(1, 1 - (d * d) / 2));
+        results.push({ memoryId, similarity: cosine });
+        if (results.length >= limit) break;
+      }
+      return results;
+    }
+
+    const clauses = ["repo_id = ?", "embedding_blob IS NOT NULL"];
+    const params: string[] = [this.repoId];
+    if (!options.includeHistory) {
+      clauses.push("status = 'active'");
+    }
+    if (options.tiers && options.tiers.length > 0) {
+      clauses.push(`tier IN (${options.tiers.map(() => "?").join(", ")})`);
+      params.push(...options.tiers);
+    }
+
+    const blobRows = this.db
+      .prepare(`SELECT id, embedding_blob FROM memories WHERE ${clauses.join(" AND ")}`)
+      .all(...params);
+
+    const scored: VectorSearchHit[] = [];
+    for (const row of blobRows) {
+      if (!(row.embedding_blob instanceof Uint8Array)) continue;
+      const vec = bytesToFloat32(row.embedding_blob);
+      if (vec.length !== normQuery.length) continue;
+      let dot = 0;
+      for (let i = 0; i < normQuery.length; i++) {
+        dot += normQuery[i]! * vec[i]!;
+      }
+      scored.push({ memoryId: String(row.id), similarity: Math.max(-1, Math.min(1, dot)) });
+    }
+
+    scored.sort((a, b) => b.similarity - a.similarity);
+    return scored.slice(0, limit);
+  }
+
+  public searchLexical(
+    queryText: string,
+    options: {
+      limit: number;
+      tiers?: MemoryTier[];
+      includeHistory?: boolean;
+    }
+  ): LexicalSearchHit[] {
+    const ftsQuery = buildSafeFts5Query(queryText);
+    if (!ftsQuery) return [];
+
+    const limit = Math.max(1, Math.min(options.limit, 100));
+    const clauses = ["m.repo_id = ?", "memories_fts MATCH ?"];
+    const params: Array<string | number> = [this.repoId, ftsQuery];
+
+    if (!options.includeHistory) {
+      clauses.push("m.status = 'active'");
+    }
+    if (options.tiers && options.tiers.length > 0) {
+      clauses.push(`m.tier IN (${options.tiers.map(() => "?").join(", ")})`);
+      params.push(...options.tiers);
+    }
+
+    params.push(limit);
+
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT m.id AS memory_id,
+                  bm25(memories_fts, 0.0, 6.0, 5.0, 4.0, 2.5, 1.0) AS raw_bm25
+           FROM memories_fts
+           JOIN memories m ON m.id = memories_fts.memory_id
+           WHERE ${clauses.join(" AND ")}
+           ORDER BY raw_bm25 ASC
+           LIMIT ?`
+        )
+        .all(...params);
+
+      return rows.map((row) => ({
+        memoryId: String(row.memory_id),
+        bm25Rank: Math.abs(Number(row.raw_bm25)),
+      }));
+    } catch (err) {
+      logger.debug("FTS5 query execution skipped on edge-case token", err);
+      return [];
+    }
+  }
+
+  public findMemoriesByEntities(
+    filePaths: readonly string[],
+    symbols: readonly string[],
+    includeHistory = false
+  ): string[] {
+    const normalizedNames: string[] = [];
+    for (const fp of filePaths) {
+      const clean = normalizeRelativeFilePath(fp, this.canonicalRoot).toLowerCase();
+      if (clean) normalizedNames.push(clean);
+    }
+    for (const sym of symbols) {
+      const clean = sym.trim().toLowerCase();
+      if (clean) normalizedNames.push(clean);
+    }
+
+    if (normalizedNames.length === 0) return [];
+    const uniqueNames = [...new Set(normalizedNames)].slice(0, 40);
+    const placeholders = uniqueNames.map(() => "?").join(", ");
+    const statusClause = includeHistory ? "" : "AND m.status = 'active'";
+
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT m.id
+         FROM entities e
+         JOIN memory_entities me ON me.entity_id = e.id
+         JOIN memories m ON m.id = me.memory_id
+         WHERE e.repo_id = ?
+           AND e.normalized_name IN (${placeholders})
+           ${statusClause}
+         ORDER BY m.updated_at DESC
+         LIMIT 50`
+      )
+      .all(this.repoId, ...uniqueNames);
+
+    return rows.map((r) => String(r.id));
+  }
+
+  public transitionStatuses(
+    ids: readonly string[],
+    newStatus: MemoryStatus,
+    options?: {
+      supersededBy?: string | null;
+      clearConflictFlag?: boolean;
+      reason?: string;
+    }
+  ): number {
+    if (ids.length === 0) return 0;
+    let changed = 0;
+    const now = new Date().toISOString();
+    this.runInTransaction(() => {
+      changed = this.transitionStatusesInternal(ids, newStatus, {
+        supersededBy: options?.supersededBy,
+        clearConflictFlag: options?.clearConflictFlag,
+        reason: options?.reason,
+        timestamp: now,
+      });
+    });
+    return changed;
+  }
+
+  public clearConflictFlag(id: string, reason = "Conflict resolved"): void {
+    const now = new Date().toISOString();
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE memories SET conflict_flagged = 0, updated_at = ? WHERE repo_id = ? AND id = ?`
+        )
+        .run(now, this.repoId, id);
+      this.insertAudit(id, "CONFLICT_CLEARED", "active", "active", null, reason, now);
+    });
+  }
+
+  public linkMemories(sourceId: string, targetId: string, edgeType: MemoryEdgeType): void {
+    this.insertEdge(sourceId, targetId, edgeType, new Date().toISOString());
+  }
+
+  public listPendingEmbeddings(limit: number): MemoryRecord[] {
+    const safeLimit = Math.max(1, Math.min(limit, 100));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE repo_id = ? AND status = 'active' AND embedding_status = 'pending'
+         ORDER BY updated_at DESC
+         LIMIT ?`
+      )
+      .all(this.repoId, safeLimit);
+    return rows.map(mapRowToRecord);
+  }
+
+  public updateEmbedding(memoryId: string, vector: Float32Array): void {
+    const norm = normalizeL2(vector);
+    const bytes = float32ToBytes(norm);
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE memories
+           SET embedding_status = 'ready', embedding_blob = ?
+           WHERE repo_id = ? AND id = ?`
+        )
+        .run(bytes, this.repoId, memoryId);
+
+      if (this.sqliteVecEnabled) {
+        this.db.prepare("DELETE FROM memories_vec WHERE memory_id = ?").run(memoryId);
+        this.db
+          .prepare("INSERT INTO memories_vec (memory_id, embedding) VALUES (?, ?)")
+          .run(memoryId, bytes);
+      }
+    });
+  }
+
+  public archiveExpiredMemories(nowIso: string, dryRun: boolean): number {
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM memories
+         WHERE repo_id = ? AND status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?`
+      )
+      .all(this.repoId, nowIso);
+
+    if (dryRun || rows.length === 0) return rows.length;
+    return this.transitionStatuses(
+      rows.map((r) => String(r.id)),
+      "archived",
+      { clearConflictFlag: true, reason: "TTL expired" }
+    );
+  }
+
+  public deduplicateActiveMemories(dryRun: boolean): number {
+    const dupGroups = this.db
+      .prepare(
+        `SELECT content_hash, COUNT(*) AS cnt
+         FROM memories
+         WHERE repo_id = ? AND status = 'active'
+         GROUP BY content_hash
+         HAVING cnt > 1`
+      )
+      .all(this.repoId);
+
+    if (dupGroups.length === 0) return 0;
+
+    const idsToArchive: string[] = [];
+    for (const grp of dupGroups) {
+      const members = this.db
+        .prepare(
+          `SELECT id FROM memories
+           WHERE repo_id = ? AND status = 'active' AND content_hash = ?
+           ORDER BY updated_at DESC, access_count DESC`
+        )
+        .all(this.repoId, String(grp.content_hash));
+      for (let i = 1; i < members.length; i++) {
+        idsToArchive.push(String(members[i]!.id));
+      }
+    }
+
+    if (dryRun || idsToArchive.length === 0) return idsToArchive.length;
+    return this.transitionStatuses(idsToArchive, "archived", {
+      clearConflictFlag: true,
+      reason: "Exact content_hash duplicate merged",
+    });
+  }
+
+  public archiveDecayedEpisodicMemories(
+    cutoffIso: string,
+    maxAccessCount: number,
+    dryRun: boolean
+  ): number {
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM memories
+         WHERE repo_id = ?
+           AND status = 'active'
+           AND tier = 'episodic'
+           AND updated_at <= ?
+           AND access_count <= ?`
+      )
+      .all(this.repoId, cutoffIso, maxAccessCount);
+
+    if (dryRun || rows.length === 0) return rows.length;
+    return this.transitionStatuses(
+      rows.map((r) => String(r.id)),
+      "archived",
+      { clearConflictFlag: true, reason: "Episodic decay pruning" }
+    );
+  }
+
+  public findEpisodicConsolidationClusters(minClusterSize = 3): ConsolidationCandidateCluster[] {
+    const episodic = this.listMemories({
+      statuses: ["active"],
+      tiers: ["episodic"],
+      limit: 250,
+    });
+
+    const buckets = new Map<string, MemoryRecord[]>();
+    for (const rec of episodic) {
+      const key =
+        rec.topicKey?.toLowerCase() ||
+        rec.filePaths[0]?.toLowerCase() ||
+        rec.tags[0]?.toLowerCase();
+      if (!key) continue;
+      const list = buckets.get(key) ?? [];
+      list.push(rec);
+      buckets.set(key, list);
+    }
+
+    const clusters: ConsolidationCandidateCluster[] = [];
+    for (const [clusterKey, items] of buckets.entries()) {
+      if (items.length < minClusterSize) continue;
+      const files = [...new Set(items.flatMap((i) => i.filePaths))];
+      const totalTokens = items.reduce((acc, i) => acc + i.tokenCount, 0);
+      const previewLines = items
+        .slice(0, 6)
+        .map((i) => `- [${i.updatedAt.slice(0, 10)}] ${i.content.slice(0, 160)}`);
+      const combinedPreview = previewLines.join("\n");
+      const summaryTokens = estimateTokens(combinedPreview);
+
+      clusters.push({
+        clusterKey,
+        episodicIds: items.map((i) => i.id),
+        filePaths: files,
+        combinedPreview,
+        estimatedSavedTokens: Math.max(0, totalTokens - Math.min(totalTokens, summaryTokens)),
+      });
+    }
+
+    clusters.sort((a, b) => b.episodicIds.length - a.episodicIds.length);
+    return clusters.slice(0, 15);
+  }
+
+  public getStats(): StorageStatsSnapshot {
+    const countsByTier: Record<MemoryTier, number> = {
+      working: 0,
+      episodic: 0,
+      semantic: 0,
+      procedural: 0,
+    };
+
+    const tierRows = this.db
+      .prepare(
+        `SELECT tier, COUNT(*) AS cnt
+         FROM memories
+         WHERE repo_id = ? AND status = 'active'
+         GROUP BY tier`
+      )
+      .all(this.repoId);
+
+    for (const r of tierRows) {
+      const tier = parseMemoryTier(r.tier);
+      countsByTier[tier] = Number(r.cnt);
+    }
+
+    const statusRows = this.db
+      .prepare(
+        `SELECT status, COUNT(*) AS cnt
+         FROM memories
+         WHERE repo_id = ? AND status != 'active'
+         GROUP BY status`
+      )
+      .all(this.repoId);
+
+    let supersededCount = 0;
+    let archivedCount = 0;
+    for (const r of statusRows) {
+      if (String(r.status) === "superseded") supersededCount += Number(r.cnt);
+      else archivedCount += Number(r.cnt);
+    }
+
+    const pendingRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM memories
+         WHERE repo_id = ? AND status = 'active' AND embedding_status = 'pending'`
+      )
+      .get(this.repoId);
+
+    const conflictRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM memories
+         WHERE repo_id = ? AND status = 'active' AND conflict_flagged = 1`
+      )
+      .get(this.repoId);
+
+    let dbSizeBytes = 0;
+    try {
+      if (fs.existsSync(this.dbPath)) {
+        dbSizeBytes = fs.statSync(this.dbPath).size;
+      }
+    } catch (statErr) {
+      logger.debug(`Unable to stat SQLite file '${this.dbPath}'`, statErr);
+    }
+
+    return {
+      dbPath: this.dbPath,
+      dbSizeBytes,
+      sqliteVecEnabled: this.sqliteVecEnabled,
+      dataVersion: this.getDataVersion(),
+      countsByTier,
+      supersededCount,
+      archivedCount,
+      pendingEmbeddingsCount: Number(pendingRow?.cnt ?? 0),
+      unresolvedConflictsCount: Number(conflictRow?.cnt ?? 0),
+    };
+  }
+
+  public close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.db.exec("PRAGMA optimize;");
+    } catch (optErr) {
+      logger.debug("SQLite PRAGMA optimize skipped on close", optErr);
+    }
+    this.db.close();
+  }
+
+  private ensureSchemaMigrations(): void {
+    const versionRow = this.db.prepare("PRAGMA user_version").get();
+    const currentVersion = Number(versionRow?.user_version ?? 0);
+
+    const ftsMasterRow = this.db
+      .prepare(
+        `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'`
+      )
+      .get();
+    const ftsSql = ftsMasterRow?.sql ? String(ftsMasterRow.sql) : "";
+    const hasLegacyTokenchars = /tokenchars/i.test(ftsSql);
+
+    if (currentVersion >= CURRENT_SQLITE_SCHEMA_VERSION && !hasLegacyTokenchars) {
+      return;
+    }
+
+    this.runInTransaction(() => {
+      if (hasLegacyTokenchars || currentVersion < 2) {
+        const countRow = this.db
+          .prepare(`SELECT COUNT(*) AS cnt FROM memories`)
+          .get();
+        const totalMemories = Number(countRow?.cnt ?? 0);
+
+        this.db.exec(`DROP TABLE IF EXISTS memories_fts;`);
+        this.db.exec(MEMORIES_FTS_DDL);
+
+        if (totalMemories > 0) {
+          const allRows = this.db
+            .prepare(
+              `SELECT id, topic_key, symbols_json, file_paths_json, tags_json, content
+               FROM memories`
+            )
+            .all();
+
+          const insertFts = this.db.prepare(
+            `INSERT INTO memories_fts (
+              memory_id, topic_key, symbols_text, file_paths_text, tags_text, content
+            ) VALUES (?, ?, ?, ?, ?, ?)`
+          );
+
+          for (const r of allRows) {
+            const symbolsText = safeParseStringArray(String(r.symbols_json ?? "[]")).join(" ");
+            const filesText = safeParseStringArray(String(r.file_paths_json ?? "[]")).join(" ");
+            const tagsText = safeParseStringArray(String(r.tags_json ?? "[]")).join(" ");
+            insertFts.run(
+              String(r.id),
+              r.topic_key !== null && r.topic_key !== undefined ? String(r.topic_key) : "",
+              symbolsText,
+              filesText,
+              tagsText,
+              String(r.content ?? "")
+            );
+          }
+
+          logger.info(
+            `Rebuilt memories_fts (schema v${CURRENT_SQLITE_SCHEMA_VERSION}) for '${this.repoId}' (${totalMemories} records).`
+          );
+        }
+      }
+
+      this.db.exec(`PRAGMA user_version = ${CURRENT_SQLITE_SCHEMA_VERSION};`);
+    });
+  }
+
+  private runInTransaction(fn: () => void): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      fn();
+      this.db.exec("COMMIT");
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch (rbErr) {
+        logger.debug("SQLite ROLLBACK failed after transaction error", rbErr);
+      }
+      throw err;
+    }
+  }
+
+  private transitionStatusesInternal(
+    ids: readonly string[],
+    newStatus: MemoryStatus,
+    options: {
+      supersededBy?: string | null;
+      clearConflictFlag?: boolean;
+      reason?: string;
+      timestamp: string;
+    }
+  ): number {
+    let updated = 0;
+    const selectStmt = this.db.prepare(
+      `SELECT status FROM memories WHERE repo_id = ? AND id = ?`
+    );
+    const updateStmt = this.db.prepare(
+      `UPDATE memories
+       SET status = ?,
+           superseded_by = COALESCE(?, superseded_by),
+           conflict_flagged = CASE WHEN ? = 1 THEN 0 ELSE conflict_flagged END,
+           updated_at = ?
+       WHERE repo_id = ? AND id = ?`
+    );
+    const deleteVecStmt = this.sqliteVecEnabled
+      ? this.db.prepare(`DELETE FROM memories_vec WHERE memory_id = ?`)
+      : null;
+
+    for (const targetId of ids) {
+      const existing = selectStmt.get(this.repoId, targetId);
+      if (!existing) continue;
+
+      updateStmt.run(
+        newStatus,
+        options.supersededBy ?? null,
+        options.clearConflictFlag ? 1 : 0,
+        options.timestamp,
+        this.repoId,
+        targetId
+      );
+
+      if (newStatus !== "active" && deleteVecStmt) {
+        deleteVecStmt.run(targetId);
+      }
+
+      this.insertAudit(
+        targetId,
+        `STATUS_${newStatus.toUpperCase()}`,
+        String(existing.status),
+        newStatus,
+        options.supersededBy ?? null,
+        options.reason ?? null,
+        options.timestamp
+      );
+      updated++;
+    }
+    return updated;
+  }
+
+  private upsertEntity(entityType: EntityType, normalizedName: string): string {
+    const existing = this.db
+      .prepare(
+        `SELECT id FROM entities WHERE repo_id = ? AND entity_type = ? AND normalized_name = ?`
+      )
+      .get(this.repoId, entityType, normalizedName);
+
+    if (existing?.id) return String(existing.id);
+
+    const id = crypto
+      .createHash("sha256")
+      .update(`${this.repoId}::${entityType}::${normalizedName}`)
+      .digest("hex")
+      .slice(0, 20);
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO entities (id, repo_id, entity_type, normalized_name)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(id, this.repoId, entityType, normalizedName);
+
+    return id;
+  }
+
+  private insertMemoryEntity(memoryId: string, entityId: string, relationType: string): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO memory_entities (memory_id, entity_id, relation_type)
+         VALUES (?, ?, ?)`
+      )
+      .run(memoryId, entityId, relationType);
+  }
+
+  private insertEdge(
+    sourceId: string,
+    targetId: string,
+    edgeType: MemoryEdgeType,
+    createdAt: string
+  ): void {
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO memory_edges (source_id, target_id, edge_type, created_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .run(sourceId, targetId, edgeType, createdAt);
+  }
+
+  private insertAudit(
+    memoryId: string,
+    action: string,
+    oldStatus: string | null,
+    newStatus: string | null,
+    relatedId: string | null,
+    reason: string | null,
+    createdAt: string
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_audit_log (
+          memory_id, action, old_status, new_status, related_id, reason, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(memoryId, action, oldStatus, newStatus, relatedId, reason, createdAt);
+  }
+}
+
+function parseMemoryTier(val: SQLOutputValue | undefined): MemoryTier {
+  const s = String(val);
+  if (s === "working" || s === "episodic" || s === "semantic" || s === "procedural") {
+    return s;
+  }
+  return "semantic";
+}
+
+function parseMemoryStatus(val: SQLOutputValue | undefined): MemoryStatus {
+  const s = String(val);
+  if (s === "active" || s === "superseded" || s === "archived" || s === "invalidated") {
+    return s;
+  }
+  return "active";
+}
+
+function parseSourceAuthority(val: SQLOutputValue | undefined): SourceAuthority {
+  const s = String(val);
+  if (s === "user_explicit" || s === "verified_code" || s === "agent_inferred") {
+    return s;
+  }
+  return "agent_inferred";
+}
+
+function parseEmbeddingStatus(val: SQLOutputValue | undefined): EmbeddingStatus {
+  const s = String(val);
+  if (s === "ready" || s === "pending" || s === "skipped") {
+    return s;
+  }
+  return "pending";
+}
+
+function mapRowToRecord(row: SqlRow): MemoryRecord {
+  return {
+    id: String(row.id),
+    repoId: String(row.repo_id),
+    sessionId: row.session_id !== null && row.session_id !== undefined ? String(row.session_id) : null,
+    tier: parseMemoryTier(row.tier),
+    status: parseMemoryStatus(row.status),
+    topicKey: row.topic_key !== null && row.topic_key !== undefined ? String(row.topic_key) : null,
+    content: String(row.content),
+    contentHash: String(row.content_hash),
+    tokenCount: Number(row.token_count ?? 0),
+    sourceAuthority: parseSourceAuthority(row.source_authority),
+    validityScore: Number(row.validity_score ?? 1),
+    conflictFlagged: Boolean(Number(row.conflict_flagged ?? 0)),
+    supersededBy:
+      row.superseded_by !== null && row.superseded_by !== undefined
+        ? String(row.superseded_by)
+        : null,
+    filePaths: safeParseStringArray(String(row.file_paths_json ?? "[]")),
+    symbols: safeParseStringArray(String(row.symbols_json ?? "[]")),
+    tags: safeParseStringArray(String(row.tags_json ?? "[]")),
+    embeddingStatus: parseEmbeddingStatus(row.embedding_status),
+    accessCount: Number(row.access_count ?? 0),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    expiresAt:
+      row.expires_at !== null && row.expires_at !== undefined ? String(row.expires_at) : null,
+  };
+}
+
+function safeParseStringArray(json: string): string[] {
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch (err) {
+    logger.debug("Malformed JSON array column in SQLite row; defaulting to empty array", err);
+    return [];
+  }
+}
+
+function normalizeL2(vec: Float32Array): Float32Array {
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    const v = vec[i]!;
+    sumSq += v * v;
+  }
+  if (sumSq <= 1e-12) return new Float32Array(vec.length);
+  const invNorm = 1 / Math.sqrt(sumSq);
+  const out = new Float32Array(vec.length);
+  for (let i = 0; i < vec.length; i++) {
+    out[i] = vec[i]! * invNorm;
+  }
+  return out;
+}
+
+function float32ToBytes(vec: Float32Array): Uint8Array {
+  return new Uint8Array(vec.buffer, vec.byteOffset, vec.byteLength);
+}
+
+function bytesToFloat32(bytes: Uint8Array): Float32Array {
+  const alignedCopy = new Uint8Array(bytes.byteLength);
+  alignedCopy.set(bytes);
+  return new Float32Array(alignedCopy.buffer);
+}
+
+const COMMON_TRAILING_EXTENSIONS = new Set([
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "py",
+  "go",
+  "rs",
+  "md",
+  "json",
+  "yml",
+  "yaml",
+  "toml",
+  "sql",
+  "sh",
+  "ps1",
+]);
+
+/**
+ * Sanitizes free-form developer/code search strings into safe FTS5 disjunctive expressions.
+ *
+ * Works in tandem with `tokenize = 'unicode61'` (which splits on `.`, `/`, `-`, `_`, `:`):
+ * - Delimited identifiers (`tsup.config.ts`, `build.tsup_externals`, `sqlite-vec`, `node:sqlite`)
+ *   emit an exact adjacent phrase (`"tsup config ts"`) for high BM25 precision PLUS individual
+ *   sub-token clauses so partial/single-word searches (`"tsup"`) match mid-path or mid-topic tokens.
+ * - Trailing file extensions on dotted paths are kept inside the exact phrase but omitted as standalone
+ *   `OR` terms so querying `tsup.config.ts` does not match every `.ts` file in the repository.
+ * - Alphanumeric tokens of length >= 3 use FTS5 prefix matching (`"token"*`).
+ * - Only Unicode letters and digits ever enter quotes, preventing FTS5 syntax errors on arbitrary symbols.
+ */
+export function buildSafeFts5Query(rawQuery: string): string {
+  const chunks = rawQuery
+    .trim()
+    .split(/\s+/)
+    .filter((c) => c.length > 0)
+    .slice(0, 20);
+
+  if (chunks.length === 0) return "";
+
+  const clauses = new Set<string>();
+
+  for (const chunk of chunks) {
+    const subTokens = chunk.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (subTokens.length === 0) continue;
+
+    const hasDotDelimiter = chunk.includes(".");
+    if (subTokens.length >= 2) {
+      const phrase = subTokens.slice(0, 8).join(" ");
+      clauses.add(`"${phrase}"`);
+    }
+
+    for (let i = 0; i < subTokens.length; i++) {
+      const sub = subTokens[i]!;
+      const isTrailingFileExt =
+        hasDotDelimiter &&
+        subTokens.length >= 2 &&
+        i === subTokens.length - 1 &&
+        COMMON_TRAILING_EXTENSIONS.has(sub.toLowerCase());
+
+      if (isTrailingFileExt) continue;
+
+      if (sub.length >= 3) {
+        clauses.add(`"${sub}"*`);
+      } else if (sub.length === 2) {
+        clauses.add(`"${sub}"`);
+      }
+      if (clauses.size >= 28) break;
+    }
+
+    if (clauses.size >= 28) break;
+  }
+
+  return [...clauses].join(" OR ");
+}

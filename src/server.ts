@@ -1,0 +1,325 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { logger } from "./core/logger.js";
+import type { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
+import {
+  MemoryPruneToolSchema,
+  MemoryResolveConflictToolSchema,
+  MemoryRetrieveToolSchema,
+  MemoryStatusToolSchema,
+  MemoryStoreToolSchema,
+} from "./types/schemas.js";
+
+export const SERVER_NAME = "rex-memory-mcp";
+export const SERVER_VERSION = "0.1.0";
+
+export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): McpServer {
+  const mcpServer = new McpServer(
+    {
+      name: SERVER_NAME,
+      version: SERVER_VERSION,
+    },
+    {
+      instructions:
+        "Local-first dynamic project memory isolated per repository. Always store facts and query memories in concise technical English (<= 180 tokens per entry) regardless of chat language. Use topic_key on architectural decisions so plan revisions automatically supersede outdated entries.",
+    }
+  );
+
+  // Sync workspace roots advertised by the MCP host client for zero-config repo isolation
+  const syncClientRoots = async (): Promise<void> => {
+    try {
+      const caps = mcpServer.server.getClientCapabilities();
+      if (!caps?.roots) return;
+      const rootsResult = await mcpServer.server.listRoots();
+      const uris = (rootsResult.roots ?? []).map((r) => r.uri);
+      orchestrator.repoResolver.setMcpRoots(uris);
+      logger.debug("Synchronized MCP client workspace roots", uris);
+    } catch (err) {
+      logger.debug("MCP client roots discovery unavailable; falling back to explicit path / cwd.", err);
+    }
+  };
+
+  mcpServer.server.oninitialized = () => {
+    void syncClientRoots();
+  };
+
+  mcpServer.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+    await syncClientRoots();
+  });
+
+  // --- Tool 1: memory_store ---
+  mcpServer.registerTool(
+    "memory_store",
+    {
+      title: "Store Project Memories",
+      description:
+        "Ingest 1-20 structured project memories across 4 layers (working, episodic, semantic, procedural) with automatic deduplication, topic_key superseding, and conflict detection. Write all content in concise technical English.",
+      inputSchema: MemoryStoreToolSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        const result = await orchestrator.storeBatch({
+          projectPath: args.project_path,
+          sessionId: args.session_id,
+          entries: args.entries.map((e) => ({
+            content: e.content,
+            tier: e.tier,
+            topicKey: e.topic_key,
+            filePaths: e.file_paths,
+            symbols: e.symbols,
+            tags: e.tags,
+            sourceAuthority: e.source_authority,
+            supersedesIds: e.supersedes_ids,
+            ttlHours: e.ttl_hours,
+          })),
+        });
+
+        return formatJsonToolResponse(result);
+      } catch (err) {
+        return formatErrorToolResponse("memory_store", err);
+      }
+    }
+  );
+
+  // --- Tool 2: memory_retrieve ---
+  mcpServer.registerTool(
+    "memory_retrieve",
+    {
+      title: "Retrieve Relevant Project Memories",
+      description:
+        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English.",
+      inputSchema: MemoryRetrieveToolSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        const result = await orchestrator.retrieve({
+          query: args.query,
+          projectPath: args.project_path,
+          activeFiles: args.active_files,
+          tiers: args.tiers,
+          maxTokens: args.max_tokens ?? 1200,
+          includeHistory: args.include_history ?? false,
+          sessionId: args.session_id,
+        });
+
+        return formatJsonToolResponse(result);
+      } catch (err) {
+        return formatErrorToolResponse("memory_retrieve", err);
+      }
+    }
+  );
+
+  // --- Tool 3: memory_resolve_conflict ---
+  mcpServer.registerTool(
+    "memory_resolve_conflict",
+    {
+      title: "Resolve Conflicting or Outdated Memories",
+      description:
+        "Reconcile conflicting memories or explicitly supersede outdated plans when project requirements change, preserving full audit history.",
+      inputSchema: MemoryResolveConflictToolSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        const result = await orchestrator.resolveConflict({
+          projectPath: args.project_path,
+          winningId: args.winning_id,
+          losingIds: args.losing_ids,
+          resolution: args.resolution,
+          mergedContent: args.merged_content,
+          mergedTier: args.merged_tier,
+          mergedTopicKey: args.merged_topic_key,
+          reason: args.reason,
+        });
+
+        return formatJsonToolResponse(result);
+      } catch (err) {
+        return formatErrorToolResponse("memory_resolve_conflict", err);
+      }
+    }
+  );
+
+  // --- Tool 4: memory_prune ---
+  mcpServer.registerTool(
+    "memory_prune",
+    {
+      title: "Prune & Consolidate Repository Memories",
+      description:
+        "Run TTL cleanup, content-hash deduplication, pending vector backfill, episodic decay pruning, or discover episodic clusters ready for semantic consolidation.",
+      inputSchema: MemoryPruneToolSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        const result = await orchestrator.prune({
+          projectPath: args.project_path,
+          strategy: args.strategy ?? "standard",
+          dryRun: args.dry_run ?? false,
+        });
+
+        return formatJsonToolResponse(result);
+      } catch (err) {
+        return formatErrorToolResponse("memory_prune", err);
+      }
+    }
+  );
+
+  // --- Tool 5: memory_status ---
+  mcpServer.registerTool(
+    "memory_status",
+    {
+      title: "Inspect Repository Memory Status",
+      description:
+        "Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state.",
+      inputSchema: MemoryStatusToolSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    async (args) => {
+      try {
+        const status = orchestrator.getStatus(args.project_path);
+        return formatJsonToolResponse(status);
+      } catch (err) {
+        return formatErrorToolResponse("memory_status", err);
+      }
+    }
+  );
+
+  // --- Resource 1: memory://current/overview ---
+  mcpServer.registerResource(
+    "current-repo-memory-overview",
+    "memory://current/overview",
+    {
+      title: "Current Repository Memory Overview",
+      description:
+        "Compact snapshot of active procedural coding rules, core semantic architecture facts, and current session working focus.",
+      mimeType: "application/json",
+    },
+    async (uri) => {
+      const snapshot = orchestrator.getOverviewSnapshot();
+      const compact = {
+        repo_id: snapshot.repoId,
+        root: snapshot.canonicalRoot,
+        procedural: snapshot.proceduralRules.map((r) => ({
+          id: r.id,
+          topic: r.topicKey,
+          content: r.content,
+        })),
+        semantic: snapshot.semanticHighlights.map((r) => ({
+          id: r.id,
+          topic: r.topicKey,
+          content: r.content,
+          files: r.filePaths,
+        })),
+        working: snapshot.workingFocus.map((r) => ({
+          id: r.id,
+          content: r.content,
+          updated_at: r.updatedAt,
+        })),
+      };
+
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify(compact, null, 2),
+          },
+        ],
+      };
+    }
+  );
+
+  // --- Resource 2: memory://current/conflicts ---
+  mcpServer.registerResource(
+    "current-repo-unresolved-conflicts",
+    "memory://current/conflicts",
+    {
+      title: "Current Repository Unresolved Memory Conflicts",
+      description:
+        "Active memories flagged with potential contradictions awaiting clarification or memory_resolve_conflict.",
+      mimeType: "application/json",
+    },
+    async (uri) => {
+      const report = orchestrator.getUnresolvedConflicts();
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify(
+              {
+                repo_id: report.repoId,
+                count: report.conflicts.length,
+                items: report.conflicts.map((c) => ({
+                  id: c.id,
+                  tier: c.tier,
+                  topic_key: c.topicKey,
+                  authority: c.sourceAuthority,
+                  content: c.content,
+                  files: c.filePaths,
+                  updated_at: c.updatedAt,
+                })),
+              },
+              null,
+              2
+            ),
+          },
+        ],
+      };
+    }
+  );
+
+  return mcpServer;
+}
+
+function formatJsonToolResponse(payload: unknown) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify(payload),
+      },
+    ],
+  };
+}
+
+function formatErrorToolResponse(toolName: string, err: unknown) {
+  const message = err instanceof Error ? err.message : String(err);
+  logger.error(`Tool '${toolName}' failed`, err);
+  return {
+    isError: true,
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({ error: message, tool: toolName }),
+      },
+    ],
+  };
+}
