@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import type { HotMemoryCache } from "../storage/hot-cache.js";
 import type { IMemoryStorageAdapter } from "../storage/interfaces.js";
 import type {
   ClassifiedMemoryCandidate,
@@ -18,18 +17,18 @@ export interface Stage4PersistOutcome {
 }
 
 /**
- * Stage 4: Atomic Multi-Layer Persistence & Hot Cache Synchronization.
+ * Stage 4: Persist one entry within the caller’s synchronous batch.
  */
 export function persistMemoryStage(
   candidate: ClassifiedMemoryCandidate,
   conflictResult: ConflictAnalysisResult,
   vector: Float32Array | null,
-  adapter: IMemoryStorageAdapter,
-  hotCache: HotMemoryCache
+  adapter: IMemoryStorageAdapter
 ): Stage4PersistOutcome {
   if (conflictResult.exactDuplicateOfId) {
     adapter.touchMemoryAccess([conflictResult.exactDuplicateOfId], candidate.timestamp);
-    hotCache.notifyLocalWrite(adapter.repoId, adapter.getDataVersion());
+    const [existing] = adapter.getMemoriesByIds([conflictResult.exactDuplicateOfId]);
+    if (!existing) throw new Error("Duplicate disappeared during store");
 
     return {
       receipt: {
@@ -37,7 +36,7 @@ export function persistMemoryStage(
         tier: candidate.tier,
         action: "deduplicated",
         supersededIds: [],
-        embeddingStatus: vector ? "ready" : "pending",
+        embeddingStatus: existing.embeddingStatus,
       },
       flaggedConflicts: [],
     };
@@ -53,9 +52,6 @@ export function persistMemoryStage(
     supersedeIds: conflictResult.idsToAutoSupersede,
     conflictWithIds: conflictIds,
   });
-
-  // Synchronize Hot LRU Cache with post-commit SQLite data_version
-  hotCache.notifyLocalWrite(adapter.repoId, adapter.getDataVersion());
 
   const action =
     conflictResult.idsToAutoSupersede.length > 0 ? "superseded_existing" : "inserted";
@@ -77,7 +73,7 @@ export function persistMemoryStage(
   };
 }
 
-function generateMemoryId(): string {
+export function generateMemoryId(): string {
   const tsPart = Date.now().toString(36);
   const randPart = crypto.randomBytes(4).toString("hex");
   return `mem_${tsPart}_${randPart}`;

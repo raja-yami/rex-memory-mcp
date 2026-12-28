@@ -36,6 +36,7 @@ export interface OnnxProviderOptions {
   modelsDir: string;
   idleTimeoutMs: number;
   onReady?: () => void;
+  loadRuntime?: typeof importTransformersRuntime;
 }
 
 /**
@@ -45,7 +46,7 @@ export interface OnnxProviderOptions {
  * 1. Zero cold-start overhead (dynamically imports `@huggingface/transformers` only on demand).
  * 2. Non-blocking interactive calls (`tryEmbedNonBlocking` triggers background load & returns `null`
  *    until ready, avoiding MCP stdio tool timeouts during first-time 23MB model download).
- * 3. Automatic idle unload (`idleTimeoutMs`) frees ~65-90MB RAM when coding pauses.
+ * 3. Automatic idle unload releases the pipeline after the last inference.
  */
 export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
   public readonly modelId: string;
@@ -56,12 +57,22 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
   private readonly idleTimeoutMs: number;
   private readonly onReadyCallback?: () => void;
 
+  private readonly loadRuntime: typeof importTransformersRuntime;
+  private disposed = false;
+  private disposal?: Promise<void>;
+  private inFlightCount = 0;
+  private drained?: () => void;
+  private unloading?: Promise<void>;
+  private retryAt = 0;
+  private retryDelay = 1000;
+
   private state: EmbeddingRuntimeState = "unloaded";
   private extractor: RawFeaturePipeline | null = null;
   private loadPromise: Promise<RawFeaturePipeline> | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
 
   constructor(options: OnnxProviderOptions) {
+    this.loadRuntime = options.loadRuntime ?? importTransformersRuntime;
     this.modelId = options.modelId;
     this.dimensions = options.dimensions;
     this.modelsDir = options.modelsDir;
@@ -78,12 +89,12 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
   }
 
   public async tryEmbedNonBlocking(text: string): Promise<Float32Array | null> {
+    if (this.disposed) return null;
     if (this.state === "ready" && this.extractor) {
-      this.touchIdleTimer();
       return this.computeVector(this.extractor, text);
     }
 
-    if (this.state === "unloaded") {
+    if (this.state === "unloaded" || this.state === "error") {
       this.triggerBackgroundLoad();
     }
 
@@ -92,7 +103,6 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
 
   public async warmupBlocking(): Promise<Float32Array> {
     const pipelineFn = await this.ensureLoaded();
-    this.touchIdleTimer();
     const vec = await this.computeVector(pipelineFn, "warmup technical memory check");
     if (!vec) {
       throw new Error(`Embedding warmup returned null vector for model ${this.modelId}`);
@@ -101,15 +111,18 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
   }
 
   public triggerBackgroundLoad(): void {
+    if (this.disposed || this.unloading || Date.now() < this.retryAt) return;
     if (this.loadPromise || this.state === "ready" || this.state === "loading") {
       return;
     }
     void this.ensureLoaded().catch((err) => {
-      logger.warn("Background ONNX embedding load failed; continuing in BM25 fallback mode.", err);
+      if (!this.disposed) logger.warn("Background ONNX embedding load failed; continuing in BM25 fallback mode.", err);
     });
   }
 
   private async ensureLoaded(): Promise<RawFeaturePipeline> {
+    if (this.unloading) await this.unloading;
+    if (this.disposed) throw new Error("ONNX provider disposed");
     if (this.extractor && this.state === "ready") {
       return this.extractor;
     }
@@ -118,10 +131,11 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
     }
 
     this.state = "loading";
-    this.loadPromise = (async () => {
+    this.loadPromise = Promise.resolve().then(async () => {
       try {
         fs.mkdirSync(this.modelsDir, { recursive: true });
-        const transformers = await importTransformersRuntime();
+        const transformers = await this.loadRuntime();
+        if (this.disposed) throw new Error("ONNX provider disposed");
         transformers.env.cacheDir = this.modelsDir;
         transformers.env.allowLocalModels = true;
         transformers.env.allowRemoteModels = true;
@@ -131,6 +145,12 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
           dtype: "q8",
         });
 
+        if (this.disposed) {
+          await pipe.dispose?.();
+          throw new Error("ONNX provider disposed during load");
+        }
+        this.retryAt = 0;
+        this.retryDelay = 1000;
         this.extractor = pipe;
         this.state = "ready";
         this.touchIdleTimer();
@@ -139,7 +159,7 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
         if (this.onReadyCallback) {
           setImmediate(() => {
             try {
-              this.onReadyCallback?.();
+              if (!this.disposed && this.extractor === pipe) this.onReadyCallback?.();
             } catch (cbErr) {
               logger.debug("onReady callback error", cbErr);
             }
@@ -148,13 +168,15 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
 
         return pipe;
       } catch (err) {
-        this.state = "error";
+        this.state = this.disposed ? "disabled" : "error";
+        this.retryAt = Date.now() + this.retryDelay;
+        this.retryDelay = Math.min(60_000, this.retryDelay * 2);
         this.extractor = null;
         throw err;
       } finally {
         this.loadPromise = null;
       }
-    })();
+    });
 
     return this.loadPromise;
   }
@@ -163,6 +185,10 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
     pipe: RawFeaturePipeline,
     rawText: string
   ): Promise<Float32Array | null> {
+    if (this.disposed || pipe !== this.extractor) return null;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    this.inFlightCount++;
     try {
       const truncated = rawText.trim().slice(0, 1100);
       if (!truncated) return null;
@@ -187,6 +213,12 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
     } catch (err) {
       logger.warn("Failed computing ONNX embedding vector; falling back to BM25.", err);
       return null;
+    } finally {
+      if (--this.inFlightCount === 0) {
+        this.drained?.();
+        this.drained = undefined;
+        if (!this.disposed) this.touchIdleTimer();
+      }
     }
   }
 
@@ -195,19 +227,20 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
       clearTimeout(this.idleTimer);
     }
     this.idleTimer = setTimeout(() => {
-      void this.unloadIdleModel();
+      this.idleTimer = null;
+      if (!this.disposed && !this.inFlightCount) {
+        this.unloading = this.unloadIdleModel().finally(() => { this.unloading = undefined; });
+      }
     }, this.idleTimeoutMs);
     this.idleTimer.unref?.();
   }
 
   private async unloadIdleModel(): Promise<void> {
     if (!this.extractor) return;
-    logger.info(
-      `Unloading idle ONNX model '${this.modelId}' after ${this.idleTimeoutMs}ms inactivity to free RAM.`
-    );
+    logger.debug("Releasing ONNX model " + this.modelId);
     const current = this.extractor;
     this.extractor = null;
-    this.state = "unloaded";
+    this.state = this.disposed ? "disabled" : "unloaded";
     try {
       await current.dispose?.();
     } catch (err) {
@@ -215,10 +248,19 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
     }
   }
 
-  public async dispose(): Promise<void> {
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
+  public dispose(): Promise<void> {
+    this.disposed = true;
+    this.state = "disabled";
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    return this.disposal ??= this.finishDisposal();
+  }
+
+  private async finishDisposal(): Promise<void> {
+    await this.loadPromise?.catch(() => {});
+    await this.unloading;
+    if (this.inFlightCount) {
+      await new Promise<void>((resolve) => { this.drained = resolve; });
     }
     await this.unloadIdleModel();
   }

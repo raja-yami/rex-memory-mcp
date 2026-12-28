@@ -6,7 +6,11 @@ import * as sqliteVec from "sqlite-vec";
 import { logger } from "../../core/logger.js";
 import { normalizeRelativeFilePath } from "../../core/repo-resolver.js";
 import { estimateTokens } from "../../core/token-budget.js";
+import { memoryContentHash } from "../../core/content-hash.js";
+import { AUTHORITY_RANK } from "../../types/memory.js";
 import type {
+  ResolveConflictInput,
+  ResolveConflictResult,
   ConsolidationCandidateCluster,
   EmbeddingStatus,
   EntityType,
@@ -41,7 +45,14 @@ export interface SqliteAdapterOptions {
 
 type SqlRow = Record<string, SQLOutputValue>;
 
+// ISO timestamps use millisecond precision in UTC.
+const LIVE = "status = 'active' AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+const LIVE_JOIN = "m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+
+let nextGeneration = 0;
+
 export class SqliteStorageAdapter implements IMemoryStorageAdapter {
+  public readonly connectionGeneration = ++nextGeneration;
   public readonly repoId: string;
   public readonly canonicalRoot: string;
 
@@ -50,6 +61,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   private readonly db: DatabaseSync;
   private sqliteVecEnabled = false;
   private closed = false;
+  private writing = false;
 
   constructor(options: SqliteAdapterOptions) {
     this.repoId = options.repoId;
@@ -62,6 +74,15 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.db = new DatabaseSync(this.dbPath, { allowExtension: true });
 
     try {
+      this.initialize(options);
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
+  }
+
+  private initialize(options: SqliteAdapterOptions): void {
+    try {
       sqliteVec.load(this.db);
       this.sqliteVecEnabled = true;
     } catch (err) {
@@ -71,34 +92,60 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
         err
       );
     } finally {
-      try {
-        this.db.enableLoadExtension(false);
-      } catch (lockErr) {
-        logger.debug("SQLite extension loader already disabled", lockErr);
-      }
+      this.db.enableLoadExtension(false);
     }
 
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = ${Math.max(500, Math.floor(options.busyTimeoutMs))};
+      PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
       PRAGMA temp_store = MEMORY;
       PRAGMA foreign_keys = ON;
       PRAGMA cache_size = -${Math.max(2000, Math.floor(options.cacheSizeKib))};
     `);
 
+    // FTS creation belongs to the migration so a missing v2 index remains detectable.
     this.db.exec(CORE_SQLITE_DDL);
     this.ensureSchemaMigrations();
 
     if (this.sqliteVecEnabled) {
-      try {
-        this.db.exec(buildVecTableDdl(this.embeddingDims));
-      } catch (err) {
-        logger.warn(
-          "Failed creating vec0 table (possible dimension change); falling back to Float32Array scan.",
-          err
-        );
-        this.sqliteVecEnabled = false;
+      this.db.exec(buildVecTableDdl(this.embeddingDims));
+    }
+    this.ensureActiveHashIndex();
+  }
+
+  private ensureActiveHashIndex(): void {
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_active_hash'").get()) return;
+    // Repair legacy duplicates before enforcing uniqueness. Preserve audited history.
+    this.writeBatch(() => {
+      this.deduplicateActiveMemories(false);
+      this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_active_hash
+        ON memories(repo_id, content_hash) WHERE status = 'active'`);
+    });
+  }
+
+  public writeBatch(fn: () => undefined): void {
+    this.runInTransaction(() => {
+      this.archiveExpiredMemories(new Date().toISOString(), false);
+      fn();
+    });
+  }
+
+  private requireActive(ids: readonly string[]): MemoryRecord[] {
+    const records = this.getMemoriesByIds(ids);
+    const now = new Date().toISOString();
+    if (records.length !== new Set(ids).size ||
+        records.some((r) => r.status !== "active" || (r.expiresAt && r.expiresAt <= now))) {
+      throw new Error("All target IDs must exist and be active in this repository.");
+    }
+    return records;
+  }
+
+  public validateSupersedeTargets(ids: readonly string[], authority: SourceAuthority): void {
+    if (!ids.length) return;
+    for (const target of this.requireActive(ids)) {
+      if (AUTHORITY_RANK[authority] < AUTHORITY_RANK[target.sourceAuthority]) {
+        throw new Error("Insufficient authority for supersedes_ids. Use memory_resolve_conflict.");
       }
     }
   }
@@ -112,7 +159,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const row = this.db
       .prepare(
         `SELECT * FROM memories
-         WHERE repo_id = ? AND content_hash = ? AND status = 'active'
+         WHERE repo_id = ? AND content_hash = ? AND ${LIVE}
          ORDER BY updated_at DESC LIMIT 1`
       )
       .get(this.repoId, contentHash);
@@ -125,7 +172,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const rows = this.db
       .prepare(
         `SELECT * FROM memories
-         WHERE repo_id = ? AND status = 'active' AND lower(topic_key) = ?
+         WHERE repo_id = ? AND ${LIVE} AND lower(topic_key) = ?
          ORDER BY updated_at DESC`
       )
       .all(this.repoId, normalizedTopic);
@@ -154,6 +201,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     if (filter?.statuses && filter.statuses.length > 0) {
       clauses.push(`status IN (${filter.statuses.map(() => "?").join(", ")})`);
       params.push(...filter.statuses);
+      if (filter.statuses.includes("active")) clauses.push(`(status != 'active' OR (${LIVE}))`);
     }
 
     if (filter?.tiers && filter.tiers.length > 0) {
@@ -198,6 +246,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const now = candidate.timestamp;
 
     this.runInTransaction(() => {
+      this.validateSupersedeTargets(supersedeIds, candidate.sourceAuthority);
       this.db
         .prepare(
           `INSERT INTO memories (
@@ -352,7 +401,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       const params: string[] = [this.repoId, ...candidateIds];
 
       if (!options.includeHistory) {
-        filterClauses.push(`status = 'active'`);
+        filterClauses.push(LIVE);
       }
       if (options.tiers && options.tiers.length > 0) {
         filterClauses.push(`tier IN (${options.tiers.map(() => "?").join(", ")})`);
@@ -379,7 +428,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const clauses = ["repo_id = ?", "embedding_blob IS NOT NULL"];
     const params: string[] = [this.repoId];
     if (!options.includeHistory) {
-      clauses.push("status = 'active'");
+      clauses.push(LIVE);
     }
     if (options.tiers && options.tiers.length > 0) {
       clauses.push(`tier IN (${options.tiers.map(() => "?").join(", ")})`);
@@ -422,7 +471,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const params: Array<string | number> = [this.repoId, ftsQuery];
 
     if (!options.includeHistory) {
-      clauses.push("m.status = 'active'");
+      clauses.push(LIVE_JOIN);
     }
     if (options.tiers && options.tiers.length > 0) {
       clauses.push(`m.tier IN (${options.tiers.map(() => "?").join(", ")})`);
@@ -472,7 +521,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     if (normalizedNames.length === 0) return [];
     const uniqueNames = [...new Set(normalizedNames)].slice(0, 40);
     const placeholders = uniqueNames.map(() => "?").join(", ");
-    const statusClause = includeHistory ? "" : "AND m.status = 'active'";
+    const statusClause = includeHistory ? "" : `AND ${LIVE_JOIN}`;
 
     const rows = this.db
       .prepare(
@@ -514,20 +563,57 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     return changed;
   }
 
-  public clearConflictFlag(id: string, reason = "Conflict resolved"): void {
-    const now = new Date().toISOString();
-    this.runInTransaction(() => {
-      this.db
-        .prepare(
-          `UPDATE memories SET conflict_flagged = 0, updated_at = ? WHERE repo_id = ? AND id = ?`
-        )
-        .run(now, this.repoId, id);
-      this.insertAudit(id, "CONFLICT_CLEARED", "active", "active", null, reason, now);
+  public resolveConflictAtomic(
+    input: ResolveConflictInput,
+    merge?: Pick<PersistMemoryInput, "id" | "candidate" | "vector">
+  ): ResolveConflictResult {
+    return this.runInTransaction(() => {
+      const now = new Date().toISOString();
+      const { winningId, losingIds, resolution } = input;
+      if (resolution === "keep_winner" && (!winningId || losingIds.includes(winningId))) {
+        throw new Error("winning_id is required and must differ from losing_ids.");
+      }
+      const ids = [...new Set([...losingIds, ...(winningId ? [winningId] : [])])];
+      const records = this.requireActive(ids);
+      let winner = resolution === "keep_winner" ? winningId! : null;
+      if (resolution === "merge") {
+        if (!merge) throw new Error("Missing merge candidate.");
+        this.archiveExpiredMemories(now, false);
+        const { normalizedContent, contentHash } = merge.candidate;
+        const existing = this.findByContentHash(contentHash)
+          ?? records.find((r) => r.content.toLowerCase() === normalizedContent.toLowerCase())
+          ?? this.findByContentHashAcrossTiers(normalizedContent);
+        winner = existing?.id ?? this.persistAtomic({
+          ...merge, supersedeIds: [], conflictWithIds: [],
+        }).id;
+      }
+
+      const archivedIds = ids.filter((id) => id !== winner);
+      const reason = input.reason ?? ("Conflict resolution: " + resolution);
+      let resolvedCount = this.transitionStatusesInternal(
+        archivedIds, winner ? "superseded" : "invalidated",
+        { supersededBy: winner, clearConflictFlag: true, reason, timestamp: now }
+      );
+      if (resolvedCount !== archivedIds.length) throw new Error("Incomplete conflict resolution.");
+      if (winner) {
+        const result = this.db.prepare(`UPDATE memories SET conflict_flagged = 0, updated_at = ?
+          WHERE repo_id = ? AND id = ? AND status = 'active' AND conflict_flagged = 1`)
+          .run(now, this.repoId, winner);
+        resolvedCount += Number(result.changes);
+        this.insertAudit(winner, result.changes ? "CONFLICT_CLEARED" : "WINNER_CONFIRMED",
+          "active", "active", null, reason, now);
+        for (const id of archivedIds) this.insertEdge(winner, id, "SUPERSEDES", now);
+      }
+      return { repoId: this.repoId, resolvedCount, activeId: winner, archivedIds, auditTimestamp: now };
     });
   }
 
-  public linkMemories(sourceId: string, targetId: string, edgeType: MemoryEdgeType): void {
-    this.insertEdge(sourceId, targetId, edgeType, new Date().toISOString());
+  private findByContentHashAcrossTiers(content: string): MemoryRecord | null {
+    for (const tier of ["semantic", "procedural", "working", "episodic"] as const) {
+      const existing = this.findByContentHash(memoryContentHash(tier, content));
+      if (existing) return existing;
+    }
+    return null;
   }
 
   public listPendingEmbeddings(limit: number): MemoryRecord[] {
@@ -535,7 +621,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const rows = this.db
       .prepare(
         `SELECT * FROM memories
-         WHERE repo_id = ? AND status = 'active' AND embedding_status = 'pending'
+         WHERE repo_id = ? AND ${LIVE} AND embedding_status = 'pending'
          ORDER BY updated_at DESC
          LIMIT ?`
       )
@@ -543,17 +629,18 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     return rows.map(mapRowToRecord);
   }
 
-  public updateEmbedding(memoryId: string, vector: Float32Array): void {
+  public updateEmbedding(memoryId: string, vector: Float32Array): boolean {
     const norm = normalizeL2(vector);
     const bytes = float32ToBytes(norm);
-    this.runInTransaction(() => {
-      this.db
+    return this.runInTransaction(() => {
+      const result = this.db
         .prepare(
           `UPDATE memories
            SET embedding_status = 'ready', embedding_blob = ?
-           WHERE repo_id = ? AND id = ?`
+           WHERE repo_id = ? AND id = ? AND ${LIVE} AND embedding_status = 'pending'`
         )
         .run(bytes, this.repoId, memoryId);
+      if (!result.changes) return false;
 
       if (this.sqliteVecEnabled) {
         this.db.prepare("DELETE FROM memories_vec WHERE memory_id = ?").run(memoryId);
@@ -561,7 +648,22 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
           .prepare("INSERT INTO memories_vec (memory_id, embedding) VALUES (?, ?)")
           .run(memoryId, bytes);
       }
+      return true;
     });
+  }
+
+  public pruneMetadata(aggressive: boolean, dryRun: boolean) {
+    const prune = () => {
+      // Select targets only after acquiring the writer lock, including access_count checks.
+      const now = Date.now();
+      const cutoff = new Date(now - 14 * 86_400_000).toISOString();
+      return {
+        expiredArchived: this.archiveExpiredMemories(new Date(now).toISOString(), dryRun),
+        duplicatesMerged: this.deduplicateActiveMemories(dryRun),
+        decayedArchived: aggressive ? this.archiveDecayedEpisodicMemories(cutoff, 1, dryRun) : 0,
+      };
+    };
+    return dryRun ? prune() : this.runInTransaction(prune);
   }
 
   public archiveExpiredMemories(nowIso: string, dryRun: boolean): number {
@@ -585,7 +687,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       .prepare(
         `SELECT content_hash, COUNT(*) AS cnt
          FROM memories
-         WHERE repo_id = ? AND status = 'active'
+         WHERE repo_id = ? AND ${LIVE}
          GROUP BY content_hash
          HAVING cnt > 1`
       )
@@ -598,8 +700,9 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       const members = this.db
         .prepare(
           `SELECT id FROM memories
-           WHERE repo_id = ? AND status = 'active' AND content_hash = ?
-           ORDER BY updated_at DESC, access_count DESC`
+           WHERE repo_id = ? AND ${LIVE} AND content_hash = ?
+           ORDER BY CASE source_authority WHEN 'user_explicit' THEN 3 WHEN 'verified_code' THEN 2 ELSE 1 END DESC,
+                    updated_at DESC, access_count DESC, id ASC`
         )
         .all(this.repoId, String(grp.content_hash));
       for (let i = 1; i < members.length; i++) {
@@ -623,7 +726,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       .prepare(
         `SELECT id FROM memories
          WHERE repo_id = ?
-           AND status = 'active'
+           AND ${LIVE}
            AND tier = 'episodic'
            AND updated_at <= ?
            AND access_count <= ?`
@@ -693,7 +796,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       .prepare(
         `SELECT tier, COUNT(*) AS cnt
          FROM memories
-         WHERE repo_id = ? AND status = 'active'
+         WHERE repo_id = ? AND ${LIVE}
          GROUP BY tier`
       )
       .all(this.repoId);
@@ -722,14 +825,14 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const pendingRow = this.db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM memories
-         WHERE repo_id = ? AND status = 'active' AND embedding_status = 'pending'`
+         WHERE repo_id = ? AND ${LIVE} AND embedding_status = 'pending'`
       )
       .get(this.repoId);
 
     const conflictRow = this.db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM memories
-         WHERE repo_id = ? AND status = 'active' AND conflict_flagged = 1`
+         WHERE repo_id = ? AND ${LIVE} AND conflict_flagged = 1`
       )
       .get(this.repoId);
 
@@ -778,12 +881,12 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const ftsSql = ftsMasterRow?.sql ? String(ftsMasterRow.sql) : "";
     const hasLegacyTokenchars = /tokenchars/i.test(ftsSql);
 
-    if (currentVersion >= CURRENT_SQLITE_SCHEMA_VERSION && !hasLegacyTokenchars) {
+    if (ftsMasterRow && currentVersion >= CURRENT_SQLITE_SCHEMA_VERSION && !hasLegacyTokenchars) {
       return;
     }
 
     this.runInTransaction(() => {
-      if (hasLegacyTokenchars || currentVersion < 2) {
+      if (!ftsMasterRow || hasLegacyTokenchars || currentVersion < 2) {
         const countRow = this.db
           .prepare(`SELECT COUNT(*) AS cnt FROM memories`)
           .get();
@@ -798,7 +901,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
               `SELECT id, topic_key, symbols_json, file_paths_json, tags_json, content
                FROM memories`
             )
-            .all();
+            .iterate();
 
           const insertFts = this.db.prepare(
             `INSERT INTO memories_fts (
@@ -826,15 +929,21 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
         }
       }
 
-      this.db.exec(`PRAGMA user_version = ${CURRENT_SQLITE_SCHEMA_VERSION};`);
+      if (currentVersion < CURRENT_SQLITE_SCHEMA_VERSION) {
+        this.db.exec(`PRAGMA user_version = ${CURRENT_SQLITE_SCHEMA_VERSION};`);
+      }
     });
   }
 
-  private runInTransaction(fn: () => void): void {
+  private runInTransaction<T>(fn: () => T): T {
+    // Nested synchronous writes join the outer transaction and propagate errors.
+    if (this.writing) return fn();
     this.db.exec("BEGIN IMMEDIATE");
+    this.writing = true;
     try {
-      fn();
+      const result = fn();
       this.db.exec("COMMIT");
+      return result;
     } catch (err) {
       try {
         this.db.exec("ROLLBACK");
@@ -842,6 +951,8 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
         logger.debug("SQLite ROLLBACK failed after transaction error", rbErr);
       }
       throw err;
+    } finally {
+      this.writing = false;
     }
   }
 
@@ -875,7 +986,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       const existing = selectStmt.get(this.repoId, targetId);
       if (!existing) continue;
 
-      updateStmt.run(
+      const result = updateStmt.run(
         newStatus,
         options.supersededBy ?? null,
         options.clearConflictFlag ? 1 : 0,
@@ -897,7 +1008,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
         options.reason ?? null,
         options.timestamp
       );
-      updated++;
+      updated += Number(result.changes);
     }
     return updated;
   }

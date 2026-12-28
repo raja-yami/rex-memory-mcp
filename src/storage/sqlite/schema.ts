@@ -70,8 +70,6 @@ CREATE INDEX IF NOT EXISTS idx_memories_conflicts
   ON memories(conflict_flagged)
   WHERE status = 'active' AND conflict_flagged = 1;
 
-${MEMORIES_FTS_DDL}
-
 CREATE TABLE IF NOT EXISTS entities (
   id TEXT PRIMARY KEY,
   repo_id TEXT NOT NULL,

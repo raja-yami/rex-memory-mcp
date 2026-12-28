@@ -4,6 +4,12 @@ export type MemoryStatus = "active" | "superseded" | "archived" | "invalidated";
 
 export type SourceAuthority = "user_explicit" | "verified_code" | "agent_inferred";
 
+export const AUTHORITY_RANK: Record<SourceAuthority, number> = {
+  user_explicit: 3,
+  verified_code: 2,
+  agent_inferred: 1,
+};
+
 export type EmbeddingStatus = "ready" | "pending" | "skipped";
 
 export type EntityType = "file" | "symbol" | "error_code" | "topic";

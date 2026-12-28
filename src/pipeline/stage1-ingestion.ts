@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import { memoryContentHash } from "../core/content-hash.js";
 import { extractCodeEntities } from "../core/code-extractor.js";
 import { estimateTokens } from "../core/token-budget.js";
 import type { IngestedMemoryEvent, MemoryInputEntry } from "../types/memory.js";
@@ -22,10 +22,7 @@ export function ingestMemoryEntry(
   const normalizedTopicKey = entry.topicKey ? normalizeTopicKey(entry.topicKey) : undefined;
 
   // Deterministic content hash scoped by tier + normalized text for zero-cost deduplication
-  const contentHash = crypto
-    .createHash("sha256")
-    .update(`${entry.tier}::${normalizedContent.toLowerCase()}`, "utf8")
-    .digest("hex");
+  const contentHash = memoryContentHash(entry.tier, normalizedContent);
 
   const extracted = extractCodeEntities(
     normalizedContent,

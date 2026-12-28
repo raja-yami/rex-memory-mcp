@@ -79,6 +79,7 @@ export function installStdioGuard(): void {
     process.stderr.write(`[rex-memory:console] ${rendered}\n`);
   };
 
+  console.dir = redirectToStderr;
   console.log = redirectToStderr;
   console.info = redirectToStderr;
   console.debug = redirectToStderr;

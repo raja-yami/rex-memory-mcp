@@ -11,7 +11,7 @@ import {
 } from "./types/schemas.js";
 
 export const SERVER_NAME = "rex-memory-mcp";
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.1.1";
 
 export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): McpServer {
   const mcpServer = new McpServer(
@@ -203,7 +203,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     },
     async (args) => {
       try {
-        const status = orchestrator.getStatus(args.project_path);
+        const status = await orchestrator.getStatus(args.project_path);
         return formatJsonToolResponse(status);
       } catch (err) {
         return formatErrorToolResponse("memory_status", err);
@@ -222,7 +222,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
       mimeType: "application/json",
     },
     async (uri) => {
-      const snapshot = orchestrator.getOverviewSnapshot();
+      const snapshot = await orchestrator.getOverviewSnapshot();
       const compact = {
         repo_id: snapshot.repoId,
         root: snapshot.canonicalRoot,
@@ -267,7 +267,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
       mimeType: "application/json",
     },
     async (uri) => {
-      const report = orchestrator.getUnresolvedConflicts();
+      const report = await orchestrator.getUnresolvedConflicts();
       return {
         contents: [
           {

@@ -1,144 +1,70 @@
 import { LRUCache } from "lru-cache";
-import type { MemoryRecord, RetrievalResult } from "../types/memory.js";
+import type { RetrievalResult } from "../types/memory.js";
+import type { IMemoryStorageAdapter } from "./interfaces.js";
 
-interface RepoVersionState {
-  dataVersion: number;
-  localEpoch: number;
+type Connection = Pick<IMemoryStorageAdapter, "repoId" | "connectionGeneration">;
+interface CachedQuery {
+  result: RetrievalResult;
+  expiresAt: number;
 }
 
-/**
- * Per-process in-memory Hot LRU Cache for Working Memory & frequent retrieval queries.
- *
- * Multi-window safe: before serving any read for `repoId`, `syncDataVersion(repoId, dbDataVersion)`
- * verifies SQLite `PRAGMA data_version`. If another IDE window committed changes to `memory.db`,
- * all cached entries for that `repoId` are immediately invalidated.
- */
-export class HotMemoryCache {
-  private readonly queryCache: LRUCache<string, RetrievalResult>;
-  private readonly workingCache: LRUCache<string, MemoryRecord[]>;
-  private readonly versionMap = new Map<string, RepoVersionState>();
+const QUERY_TTL = 5 * 60_000;
 
+/** SQLite data_version values are comparable only within one open connection. */
+export class HotMemoryCache {
+  private readonly queryCache: LRUCache<string, CachedQuery>;
+  private readonly versionMap = new Map<string, { generation: number; version: number }>();
   private hits = 0;
   private misses = 0;
 
   constructor(maxItems = 250) {
-    this.queryCache = new LRUCache<string, RetrievalResult>({
-      max: maxItems,
-      ttl: 1000 * 60 * 5, // 5 minutes TTL
-    });
-    this.workingCache = new LRUCache<string, MemoryRecord[]>({
-      max: Math.max(32, Math.floor(maxItems / 4)),
-      ttl: 1000 * 60 * 10,
-    });
+    this.queryCache = new LRUCache({ max: maxItems, ttl: QUERY_TTL });
   }
 
-  /**
-   * Synchronizes cache coherence against SQLite `PRAGMA data_version`.
-   * Returns `true` if cache remained coherent, or `false` if external changes triggered flush.
-   */
-  public syncDataVersion(repoId: string, currentDataVersion: number): boolean {
-    const existing = this.versionMap.get(repoId);
-    if (!existing) {
-      this.versionMap.set(repoId, { dataVersion: currentDataVersion, localEpoch: 0 });
-      return true;
-    }
-
-    if (existing.dataVersion !== currentDataVersion) {
-      this.invalidateRepo(repoId);
-      this.versionMap.set(repoId, {
-        dataVersion: currentDataVersion,
-        localEpoch: existing.localEpoch + 1,
-      });
-      return false;
-    }
-
-    return true;
+  public syncDataVersion({ repoId, connectionGeneration }: Connection, version: number): void {
+    const prior = this.versionMap.get(repoId);
+    if (prior?.generation === connectionGeneration && prior.version === version) return;
+    if (prior) this.invalidateRepo(repoId);
+    this.versionMap.set(repoId, { generation: connectionGeneration, version });
   }
 
-  /**
-   * Must be called immediately after a local write transaction commits on `repoId`.
-   */
-  public notifyLocalWrite(repoId: string, postCommitDataVersion: number): void {
-    this.invalidateRepo(repoId);
-    const prev = this.versionMap.get(repoId);
-    this.versionMap.set(repoId, {
-      dataVersion: postCommitDataVersion,
-      localEpoch: (prev?.localEpoch ?? 0) + 1,
-    });
+  private key(connection: Connection, query: string): string {
+    return `${connection.repoId}::${connection.connectionGeneration}::${query}`;
   }
 
-  public getQueryResult(
-    repoId: string,
-    currentDataVersion: number,
-    cacheKey: string
-  ): RetrievalResult | undefined {
-    this.syncDataVersion(repoId, currentDataVersion);
-    const scopedKey = `${repoId}::q::${cacheKey}`;
-    const value = this.queryCache.get(scopedKey);
-    if (value) {
+  public getQueryResult(connection: Connection, version: number, query: string): RetrievalResult | undefined {
+    this.syncDataVersion(connection, version);
+    const key = this.key(connection, query);
+    const entry = this.queryCache.get(key);
+    if (entry && entry.expiresAt > Date.now()) {
       this.hits++;
-      return { ...value, cacheHit: true };
+      return { ...entry.result, cacheHit: true };
     }
+    if (entry) this.queryCache.delete(key);
     this.misses++;
     return undefined;
   }
 
   public setQueryResult(
-    repoId: string,
-    currentDataVersion: number,
-    cacheKey: string,
-    result: RetrievalResult
+    connection: Connection, version: number, query: string, result: RetrievalResult, expiresAt: number
   ): void {
-    this.syncDataVersion(repoId, currentDataVersion);
-    const scopedKey = `${repoId}::q::${cacheKey}`;
-    this.queryCache.set(scopedKey, result);
-  }
-
-  public getWorkingMemories(
-    repoId: string,
-    currentDataVersion: number,
-    sessionKey = "default"
-  ): MemoryRecord[] | undefined {
-    this.syncDataVersion(repoId, currentDataVersion);
-    const scopedKey = `${repoId}::w::${sessionKey}`;
-    const value = this.workingCache.get(scopedKey);
-    if (value) {
-      this.hits++;
-      return value;
-    }
-    this.misses++;
-    return undefined;
-  }
-
-  public setWorkingMemories(
-    repoId: string,
-    currentDataVersion: number,
-    records: MemoryRecord[],
-    sessionKey = "default"
-  ): void {
-    this.syncDataVersion(repoId, currentDataVersion);
-    const scopedKey = `${repoId}::w::${sessionKey}`;
-    this.workingCache.set(scopedKey, records);
+    this.syncDataVersion(connection, version);
+    const ttl = Math.min(QUERY_TTL, expiresAt - Date.now());
+    if (ttl > 0) this.queryCache.set(this.key(connection, query), { result, expiresAt }, { ttl });
   }
 
   public invalidateRepo(repoId: string): void {
-    const prefix = `${repoId}::`;
-    for (const key of this.queryCache.keys()) {
-      if (key.startsWith(prefix)) {
-        this.queryCache.delete(key);
-      }
-    }
-    for (const key of this.workingCache.keys()) {
-      if (key.startsWith(prefix)) {
-        this.workingCache.delete(key);
-      }
+    this.versionMap.delete(repoId);
+    const prefix = repoId + "::";
+    for (const key of [...this.queryCache.keys()]) {
+      if (key.startsWith(prefix)) this.queryCache.delete(key);
     }
   }
 
-  public getStats(): { entries: number; hits: number; misses: number; hitRate: number } {
+  public getStats() {
     const total = this.hits + this.misses;
     return {
-      entries: this.queryCache.size + this.workingCache.size,
+      entries: this.queryCache.size,
       hits: this.hits,
       misses: this.misses,
       hitRate: total > 0 ? Number((this.hits / total).toFixed(4)) : 0,

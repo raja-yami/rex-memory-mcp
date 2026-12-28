@@ -1,3 +1,5 @@
+import type { RetrievalResult, RetrievedMemoryItem } from "../types/memory.js";
+
 /**
  * Zero-dependency, deterministic code-aware token estimator and strict budget packer.
  *
@@ -31,40 +33,56 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil((trimmed.length / charsPerToken) * 1.05));
 }
 
-export interface TokenBudgetPackResult<T> {
-  packed: T[];
-  tokensUsed: number;
-  omittedCount: number;
+// Serialize the same envelope as the MCP text payload. Reserve for both values
+// of cacheHit: changing one character can cross an estimator density threshold.
+function responseCost(result: RetrievalResult): number {
+  let tokensUsed = 0;
+  for (;;) {
+    const payload = { ...result, tokensUsed };
+    const cost = Math.max(
+      estimateTokens(JSON.stringify(payload)),
+      estimateTokens(JSON.stringify({ ...payload, cacheHit: true }))
+    );
+    if (cost <= tokensUsed) return tokensUsed;
+    // Only the decimal width of tokensUsed affects the next estimate.
+    tokensUsed = cost;
+  }
 }
 
-/**
- * Greedily packs pre-ranked items into `maxTokens`, accounting for per-item metadata overhead.
- * Strictly guarantees `tokensUsed <= maxTokens`.
- */
-export function packWithinTokenBudget<T>(
-  rankedItems: readonly T[],
-  maxTokens: number,
-  getItemTokenCost: (item: T) => number,
-  envelopeOverheadTokens = 24
-): TokenBudgetPackResult<T> {
-  const effectiveBudget = Math.max(0, maxTokens);
-  let tokensUsed = Math.min(envelopeOverheadTokens, effectiveBudget);
-  const packed: T[] = [];
-  let omittedCount = 0;
+export function packWithinTokenBudget(
+  rankedItems: readonly RetrievedMemoryItem[],
+  envelope: Pick<RetrievalResult, "repoId" | "maxTokens" | "retrievalMode">
+): RetrievalResult {
+  const result: RetrievalResult = {
+    ...envelope,
+    tokensUsed: 0,
+    omittedCount: rankedItems.length,
+    cacheHit: false,
+    items: [],
+  };
+  result.tokensUsed = responseCost(result);
+  if (result.tokensUsed > result.maxTokens) throw new Error("Budget too small for response envelope");
 
   for (const item of rankedItems) {
-    const cost = Math.max(1, getItemTokenCost(item));
-    if (tokensUsed + cost <= effectiveBudget) {
-      packed.push(item);
-      tokensUsed += cost;
-    } else {
-      omittedCount++;
+    // Keep content, identity and conflict warnings intact. Trim metadata first.
+    const maxLength = Math.max(item.filePaths.length, item.symbols.length);
+    for (const limit of new Set([maxLength, 4, 1, 0])) {
+      if (limit > maxLength) continue;
+      const candidate = limit === maxLength ? item : {
+        ...item,
+        filePaths: item.filePaths.slice(0, limit),
+        symbols: item.symbols.slice(0, limit),
+      };
+      result.items.push(candidate);
+      result.omittedCount--;
+      const cost = responseCost(result);
+      if (cost <= result.maxTokens) {
+        result.tokensUsed = cost;
+        break;
+      }
+      result.items.pop();
+      result.omittedCount++;
     }
   }
-
-  return {
-    packed,
-    tokensUsed,
-    omittedCount,
-  };
+  return result;
 }

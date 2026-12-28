@@ -1,3 +1,4 @@
+import { LRUCache } from "lru-cache";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,18 +8,18 @@ import type { ResolvedRepoIdentity } from "../types/memory.js";
 import { logger } from "./logger.js";
 
 /**
- * Resolves and normalizes project roots into deterministic, collision-free `repo_id`s.
+ * Resolves and normalizes project roots into deterministic, repository-specific `repo_id`s.
  *
  * Windows-hardened:
  * - Resolves real paths (`fs.realpathSync.native` when accessible)
  * - Normalizes path separators to `/` and strips trailing slashes
- * - Enforces lowercase canonical paths on case-insensitive OSes (`win32`, `darwin`)
+ * - Enforces lowercase canonical paths on Windows
  *   so `D:\Skill\MyApp` and `d:\skill\myapp\` always map to the exact same `repo_id`.
  */
 export class RepoResolver {
   private mcpRootPaths: string[] = [];
   private readonly shareGitWorktrees: boolean;
-  private readonly cache = new Map<string, ResolvedRepoIdentity>();
+  private readonly cache = new LRUCache<string, ResolvedRepoIdentity>({ max: 256, ttl: 60_000 });
 
   constructor(options?: { shareGitWorktrees?: boolean }) {
     this.shareGitWorktrees = options?.shareGitWorktrees ?? false;
@@ -71,7 +72,8 @@ export class RepoResolver {
     const canonicalRoot = normalizeCanonicalPath(effectiveRootRaw);
 
     const rawFolderName = path.basename(effectiveRootRaw) || "workspace";
-    const slug = sanitizeSlug(rawFolderName);
+    const sharedRemote = this.shareGitWorktrees && gitInfo?.canonicalRemote;
+    const slug = sanitizeSlug(sharedRemote ? path.posix.basename(sharedRemote) : rawFolderName);
 
     const fingerprintSeed =
       this.shareGitWorktrees && gitInfo?.canonicalRemote
@@ -117,7 +119,7 @@ export function normalizeCanonicalPath(inputPath: string): string {
     normalized = normalized.replace(/\/+$/, "");
   }
 
-  if (process.platform === "win32" || process.platform === "darwin") {
+  if (process.platform === "win32") {
     normalized = normalized.toLowerCase();
   }
 
@@ -129,9 +131,10 @@ export function normalizeCanonicalPath(inputPath: string): string {
  */
 export function normalizeRelativeFilePath(filePath: string, canonicalRoot?: string): string {
   let cleaned = filePath.trim().replace(/\\/g, "/");
+  if (cleaned.includes("\0") || cleaned.split("/").includes("..")) return "";
   if (canonicalRoot) {
     const lowerCleaned =
-      process.platform === "win32" || process.platform === "darwin"
+      process.platform === "win32"
         ? cleaned.toLowerCase()
         : cleaned;
     if (lowerCleaned.startsWith(canonicalRoot + "/")) {
@@ -202,7 +205,11 @@ function detectGitRootAndRemote(startPath: string): GitDiscovery | null {
             gitDir = path.resolve(current, match[1].trim());
           }
         }
-        const canonicalRemote = readOriginRemoteFromGitConfig(path.join(gitDir, "config"));
+        const commonFile = path.join(gitDir, "commondir");
+        const commonDir = fs.existsSync(commonFile)
+          ? path.resolve(gitDir, fs.readFileSync(commonFile, "utf8").trim())
+          : gitDir;
+        const canonicalRemote = readOriginRemoteFromGitConfig(path.join(commonDir, "config"));
         return { gitRoot: current, canonicalRemote };
       }
     } catch (err) {
@@ -234,34 +241,26 @@ function readOriginRemoteFromGitConfig(configPath: string): string | undefined {
 }
 
 /**
- * Normalizes SSH and HTTPS Git URLs into a unified lowercase host/path string.
+ * Normalizes SSH and HTTPS Git URLs into a common host/path form, retaining non-default ports and path case.
  */
 export function normalizeGitRemoteUrl(rawUrl: string): string | undefined {
   const trimmed = rawUrl.trim();
   if (!trimmed) return undefined;
 
+  const clean = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "").replace(/\.git$/i, "");
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed)) return clean(trimmed);
+
   const scpMatch = /^(?:[^@]+@)?([a-zA-Z0-9.-]+):(.+)$/.exec(trimmed);
   if (scpMatch && !trimmed.includes("://")) {
-    const host = scpMatch[1]!.toLowerCase();
-    const repoPath = scpMatch[2]!
-      .replace(/\\/g, "/")
-      .replace(/^\/+/, "")
-      .replace(/\.git$/i, "")
-      .replace(/\/+$/, "")
-      .toLowerCase();
-    return `${host}/${repoPath}`;
+    return scpMatch[1]!.toLowerCase() + "/" + clean(scpMatch[2]!).replace(/^\/+/, "");
   }
 
   if (URL.canParse(trimmed)) {
     const parsed = new URL(trimmed);
-    const host = parsed.hostname.toLowerCase();
-    const repoPath = parsed.pathname
-      .replace(/^\/+/, "")
-      .replace(/\.git$/i, "")
-      .replace(/\/+$/, "")
-      .toLowerCase();
-    return repoPath ? `${host}/${repoPath}` : host;
+    const host = parsed.host.toLowerCase();
+    const repoPath = clean(parsed.pathname).replace(/^\/+/, "");
+    return repoPath ? host + "/" + repoPath : host;
   }
 
-  return trimmed.toLowerCase().replace(/\.git$/i, "").replace(/\/+$/, "");
+  return clean(trimmed);
 }

@@ -4,7 +4,7 @@ Rex Memory is a local MCP server that helps coding agents recall project decisio
 
 ## Quick Start
 
-Install Git and Node.js **22.13.0 or newer** with npm. Clone the repository and build the server in Bash or PowerShell 7+. In Windows PowerShell 5.1, run the two commands joined by `&&` on separate lines.
+Running the built server requires Node.js **>=22.13.0**. To build from source, install Git, npm, and a Node.js release supported by `tsup` (`^22.18.0 || ^24.11.0 || >=26.0.0`). Clone the repository and build the server in Bash or PowerShell 7+. In Windows PowerShell 5.1, run the two commands joined by `&&` on separate lines.
 
 ```bash
 git clone https://github.com/raja-yami/rex-memory-mcp.git && cd rex-memory-mcp
@@ -73,21 +73,25 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
 
 ## Storage and search
 
-Rex selects the project from `project_path`, MCP workspace roots, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`.
+Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`.
 
 Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and sets `PRAGMA user_version = 2`.
+
+A missing `memories_fts` table is rebuilt even on schema v2. On first open, the active-hash index migration archives expired entries and older duplicates, preferring higher authority.
+
+**Upgrading to 0.1.1.** Remote paths retain case and non-default ports. Shared clones and linked worktrees use the origin name instead of the local folder name. On macOS and Linux, local paths retain case. These changes can select a different `repo_id` for existing projects. Check `memory_status` before storing new memories. Existing database directories are not moved or merged automatically.
 
 ## MCP Tools & Resources
 
 | Tool / Resource | Purpose |
 | :--- | :--- |
-| `memory_store` | Ingest 1–20 technical English facts across `working`, `episodic`, `semantic`, or `procedural` layers with dedup, `topic_key` auto-supersede, and conflict detection. |
-| `memory_retrieve` | Two-stage hybrid search (Vector + FTS5 BM25 + 1-Hop File/Symbol Graph) strictly bounded by `max_tokens` (default `1200`). |
-| `memory_resolve_conflict` | Reconcile ambiguous conflicts or merge/invalidate outdated plans with full audit trail. |
-| `memory_prune` | Run TTL expiration, content-hash deduplication, pending vector backfill, episodic decay, or `prepare_consolidation` clustering. |
-| `memory_status` | Inspect active `repo_id`, SQLite/vec0 health, counts per tier, `lru-cache` hit rate, and ONNX runtime state. |
+| `memory_store` | Atomically ingest 1–20 technical English facts across `working`, `episodic`, `semantic`, or `procedural` layers with dedup, authority-checked `topic_key` superseding for non-episodic entries, and conflict detection. |
+| `memory_retrieve` | Hybrid search with BM25, file/symbol links and available vectors. `max_tokens` (100–8,000, default `1200`) limits the estimated size of the complete JSON text response, including metadata. File and symbol lists may be shortened and items omitted. Actual model token counts can differ. |
+| `memory_resolve_conflict` | Reconcile ambiguous conflicts or merge/invalidate outdated plans in one audited transaction. |
+| `memory_prune` | Apply TTL expiration, deduplication and optional aggressive episodic decay atomically. Pending vectors are backfilled separately when ONNX is ready and `dry_run` is false. `prepare_consolidation` also lists clusters. |
+| `memory_status` | Inspect `repo_id`, SQLite statistics, the `sqliteVecEnabled` flag, active counts by tier, process-wide query cache hit rate and embedding state. This does not run an index integrity check. |
 | `memory://current/overview` | Compact JSON snapshot of active procedural rules, semantic architecture facts, and current working focus. |
-| `memory://current/conflicts` | List of active memories flagged with unresolved contradictions. |
+| `memory://current/conflicts` | Up to 25 active memories flagged with unresolved conflicts, most recently updated first. |
 
 ---
 
@@ -99,11 +103,11 @@ Search combines BM25, vector similarity, and related files and symbols. SQLite F
 | `REX_EMBEDDING_MODE` | `onnx` | `onnx` (lazy q8 ONNX + BM25 fallback) or `bm25-only`. |
 | `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model (change for multilingual if needed). |
 | `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. |
-| `REX_EMBEDDING_IDLE_MS` | `300000` | Inactivity timeout (ms) before unloading ONNX pipeline from RAM. |
+| `REX_EMBEDDING_IDLE_MS` | `300000` | Idle delay in ms after the last inference finishes before releasing the ONNX pipeline. |
 | `REX_MAX_ACTIVE_REPOS` | `3` | Maximum open repository databases per process. |
-| `REX_HOT_CACHE_MAX_ITEMS` | `250` | Maximum entries in the in-memory LRU cache. |
-| `REX_SQLITE_CACHE_KIB` | `16000` | SQLite page cache budget in KiB. |
-| `REX_AUTO_PRUNE_INTERVAL` | `25` | Write operations per repo before background throttled maintenance runs. |
+| `REX_HOT_CACHE_MAX_ITEMS` | `250` | Maximum entries in the process-wide query LRU cache. |
+| `REX_SQLITE_CACHE_KIB` | `16000` | SQLite page cache target per open connection (16,000 KiB, about 16 MiB). |
+| `REX_AUTO_PRUNE_INTERVAL` | `25` | Stored entries per open repo before scheduling maintenance. A batch counts each entry, including duplicates. Eviction resets the counter. |
 | `REX_SQLITE_BUSY_TIMEOUT_MS` | `5000` | SQLite `busy_timeout` (ms) for multi-window concurrency. |
 | `REX_SHARE_WORKTREES` | `false` | Set `true` to share one `repo_id` across clones/worktrees with identical git origin. |
 | `REX_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, or `silent` (always emitted to `stderr`). |
@@ -117,6 +121,8 @@ npm run typecheck
 npm run build
 npm test
 ```
+
+`npm pack` and `npm publish` run `npm run build` through `prepack`.
 
 ## License
 

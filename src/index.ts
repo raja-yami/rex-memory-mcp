@@ -51,13 +51,14 @@ async function main(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info(`Received ${signal}; shutting down Rex Memory MCP server...`);
+    const shutdown = orchestrator.shutdown();
     try {
       await mcpServer.close();
     } catch (err) {
       logger.debug("Error closing McpServer transport", err);
     }
     try {
-      await orchestrator.shutdown();
+      await shutdown;
     } catch (err) {
       logger.debug("Error during orchestrator shutdown", err);
     }
@@ -67,6 +68,9 @@ async function main(): Promise<void> {
   process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
   process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
 
+  process.stdin.once("end", () => void gracefulShutdown("stdin end"));
+  process.stdin.once("close", () => void gracefulShutdown("stdin close"));
+  mcpServer.server.onclose = () => void gracefulShutdown("transport close");
   await mcpServer.connect(transport);
   logger.info(`${SERVER_NAME} v${SERVER_VERSION} listening on stdio (dataDir=${config.dataDir})`);
 }

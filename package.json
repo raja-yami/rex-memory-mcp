@@ -1,6 +1,6 @@
 {
   "name": "rex-memory-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/raja-yami/rex-memory-mcp.git"
@@ -24,6 +24,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "prepack": "npm run build",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "start": "node ./dist/index.js",

@@ -17,47 +17,28 @@ export async function runPruneAndMaintenanceStage(
     backfillLimit?: number;
   }
 ): Promise<PruneResult> {
-  const now = new Date();
-  const nowIso = now.toISOString();
-
-  // 1. Archive expired TTL records (working & episodic)
-  const expiredArchived = adapter.archiveExpiredMemories(nowIso, options.dryRun);
-
-  // 2. Deduplicate identical active hashes
-  const duplicatesMerged = adapter.deduplicateActiveMemories(options.dryRun);
-
-  // 3. Decay pruning for stale, rarely accessed episodic entries
-  let decayedArchived = 0;
-  if (options.strategy === "aggressive") {
-    const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 3_600_000).toISOString();
-    decayedArchived = adapter.archiveDecayedEpisodicMemories(fourteenDaysAgo, 1, options.dryRun);
+  const { expiredArchived, duplicatesMerged, decayedArchived } =
+    adapter.pruneMetadata(options.strategy === "aggressive", options.dryRun);
+  if (!options.dryRun && (expiredArchived || duplicatesMerged || decayedArchived)) {
+    hotCache.invalidateRepo(adapter.repoId);
   }
 
-  // 4. Incremental embedding backfill when ONNX model is warm in RAM
+  // Incremental embedding backfill when ONNX model is warm in RAM
   let pendingEmbeddingsBackfilled = 0;
   if (!options.dryRun && embeddingProvider.isReady()) {
     pendingEmbeddingsBackfilled = await backfillPendingEmbeddings(
       adapter,
       embeddingProvider,
-      options.backfillLimit ?? 15
+      options.backfillLimit ?? 15,
+      hotCache
     );
   }
 
-  // 5. Identify dense episodic clusters ready for semantic consolidation
+  // Identify dense episodic clusters ready for semantic consolidation
   const consolidationCandidates =
     options.strategy === "prepare_consolidation" || options.strategy === "aggressive"
       ? adapter.findEpisodicConsolidationClusters(3)
       : [];
-
-  if (
-    !options.dryRun &&
-    (expiredArchived > 0 ||
-      duplicatesMerged > 0 ||
-      decayedArchived > 0 ||
-      pendingEmbeddingsBackfilled > 0)
-  ) {
-    hotCache.notifyLocalWrite(adapter.repoId, adapter.getDataVersion());
-  }
 
   return {
     repoId: adapter.repoId,
@@ -77,7 +58,8 @@ export async function runPruneAndMaintenanceStage(
 export async function backfillPendingEmbeddings(
   adapter: IMemoryStorageAdapter,
   embeddingProvider: IEmbeddingProvider,
-  maxItems = 10
+  maxItems = 10,
+  hotCache?: HotMemoryCache
 ): Promise<number> {
   if (!embeddingProvider.isReady()) return 0;
   const pending = adapter.listPendingEmbeddings(maxItems);
@@ -87,8 +69,10 @@ export async function backfillPendingEmbeddings(
   for (const record of pending) {
     const vec = await embeddingProvider.tryEmbedNonBlocking(record.content);
     if (!vec) break;
-    adapter.updateEmbedding(record.id, vec);
-    completed++;
+    if (adapter.updateEmbedding(record.id, vec)) {
+      hotCache?.invalidateRepo(adapter.repoId);
+      completed++;
+    }
   }
   return completed;
 }

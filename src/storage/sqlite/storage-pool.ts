@@ -5,62 +5,87 @@ import type { ResolvedRepoIdentity } from "../../types/memory.js";
 import type { IMemoryStorageAdapter, IStoragePool } from "../interfaces.js";
 import { SqliteStorageAdapter } from "./sqlite-adapter.js";
 
-/**
- * Bounded LRU pool of per-repository SQLite connections.
- *
- * Keeps at most `config.maxActiveRepos` (default: 3) SQLite databases open at once,
- * automatically closing the least-recently-used repository connection when switching across
- * many projects so file handles and SQLite page caches remain strictly bounded.
- */
-export class SqliteStoragePool implements IStoragePool {
-  private readonly config: RexConfig;
-  private readonly activeAdapters = new Map<string, SqliteStorageAdapter>();
+interface Entry {
+  adapter: SqliteStorageAdapter;
+  leases: number;
+}
 
-  constructor(config: RexConfig) {
+/** Bounded LRU. When every slot is leased, wait instead of closing a live handle. */
+export class SqliteStoragePool implements IStoragePool {
+  private readonly active = new Map<string, Entry>();
+  private readonly waiters = new Set<() => void>();
+  private closed = false;
+  private readonly config: RexConfig;
+  private readonly onEvict: (repoId: string) => void;
+
+  constructor(config: RexConfig, onEvict: (repoId: string) => void = () => {}) {
     this.config = config;
+    this.onEvict = onEvict;
   }
 
-  public getAdapter(identity: ResolvedRepoIdentity): IMemoryStorageAdapter {
-    const existing = this.activeAdapters.get(identity.repoId);
-    if (existing) {
-      // Refresh LRU insertion order
-      this.activeAdapters.delete(identity.repoId);
-      this.activeAdapters.set(identity.repoId, existing);
-      return existing;
+  private tryAcquire(identity: ResolvedRepoIdentity): Entry | undefined {
+    if (this.closed) throw new Error("Storage pool is closed");
+    const { repoId, canonicalRoot } = identity;
+    let entry = this.active.get(repoId);
+    if (!entry) {
+      if (this.active.size >= this.config.maxActiveRepos) {
+        const idle = [...this.active.values()].find((slot) => !slot.leases);
+        if (!idle) return undefined;
+        this.evict(idle.adapter);
+      }
+      const adapter = new SqliteStorageAdapter({
+        repoId, canonicalRoot,
+        dbPath: path.join(this.config.reposDir, repoId, "memory.db"),
+        embeddingDims: this.config.embeddingDims,
+        busyTimeoutMs: this.config.sqliteBusyTimeoutMs,
+        cacheSizeKib: this.config.sqliteCacheSizeKib,
+      });
+      entry = { adapter, leases: 0 };
     }
+    this.active.delete(repoId);
+    this.active.set(repoId, entry);
+    entry.leases++;
+    return entry;
+  }
 
-    if (this.activeAdapters.size >= this.config.maxActiveRepos) {
-      const oldestKey = this.activeAdapters.keys().next().value;
-      if (oldestKey) {
-        const oldest = this.activeAdapters.get(oldestKey);
-        this.activeAdapters.delete(oldestKey);
-        logger.debug(`Evicting idle SQLite connection for repo '${oldestKey}' from LRU pool.`);
-        oldest?.close();
+  public async withAdapter<T>(
+    identity: ResolvedRepoIdentity,
+    use: (adapter: IMemoryStorageAdapter) => T | Promise<T>
+  ): Promise<T> {
+    let entry;
+    while (!(entry = this.tryAcquire(identity))) {
+      await new Promise<void>((resume) => this.waiters.add(resume));
+    }
+    try {
+      return await use(entry.adapter);
+    } finally {
+      if (--entry.leases === 0) {
+        if (this.closed) this.evict(entry.adapter);
+        this.wakeWaiters();
       }
     }
+  }
 
-    const dbPath = path.join(this.config.reposDir, identity.repoId, "memory.db");
-    const adapter = new SqliteStorageAdapter({
-      repoId: identity.repoId,
-      canonicalRoot: identity.canonicalRoot,
-      dbPath,
-      embeddingDims: this.config.embeddingDims,
-      busyTimeoutMs: this.config.sqliteBusyTimeoutMs,
-      cacheSizeKib: this.config.sqliteCacheSizeKib,
-    });
+  private wakeWaiters(): void {
+    for (const resume of this.waiters) resume();
+    this.waiters.clear();
+  }
 
-    this.activeAdapters.set(identity.repoId, adapter);
-    return adapter;
+  private evict(adapter: SqliteStorageAdapter): void {
+    this.active.delete(adapter.repoId);
+    this.onEvict(adapter.repoId);
+    try {
+      adapter.close();
+    } catch (err) {
+      logger.warn("Error closing SQLite adapter", err);
+    }
   }
 
   public closeAll(): void {
-    for (const [repoId, adapter] of this.activeAdapters.entries()) {
-      try {
-        adapter.close();
-      } catch (err) {
-        logger.debug(`Error closing SQLite adapter for '${repoId}'`, err);
-      }
+    this.closed = true;
+    this.wakeWaiters();
+    for (const entry of this.active.values()) {
+      if (!entry.leases) this.evict(entry.adapter);
     }
-    this.activeAdapters.clear();
   }
 }

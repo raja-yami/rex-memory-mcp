@@ -1,7 +1,8 @@
 import type {
   ClassifiedMemoryCandidate,
   ConsolidationCandidateCluster,
-  MemoryEdgeType,
+  ResolveConflictInput,
+  ResolveConflictResult,
   MemoryRecord,
   MemoryStatus,
   MemoryTier,
@@ -47,6 +48,7 @@ export interface StorageStatsSnapshot {
  */
 export interface IMemoryStorageAdapter {
   readonly repoId: string;
+  readonly connectionGeneration: number;
   readonly canonicalRoot: string;
 
   /**
@@ -54,6 +56,14 @@ export interface IMemoryStorageAdapter {
    * mutations from sibling IDE windows and invalidate stale in-memory LRU cache entries.
    */
   getDataVersion(): number;
+
+  /** Executes synchronous storage work under one writer lock. */
+  writeBatch(fn: () => undefined): void;
+  validateSupersedeTargets(ids: readonly string[], authority: MemoryRecord["sourceAuthority"]): void;
+  resolveConflictAtomic(
+    input: ResolveConflictInput,
+    merge?: Pick<PersistMemoryInput, "id" | "candidate" | "vector">
+  ): ResolveConflictResult;
 
   findByContentHash(contentHash: string): MemoryRecord | null;
   findActiveByTopicKey(topicKey: string): MemoryRecord[];
@@ -121,21 +131,20 @@ export interface IMemoryStorageAdapter {
     }
   ): number;
 
-  clearConflictFlag(id: string, reason?: string): void;
-
-  linkMemories(sourceId: string, targetId: string, edgeType: MemoryEdgeType): void;
-
   /**
    * Incremental indexing support: fetches active records still waiting for vector embeddings
    * (`embedding_status = 'pending'`).
    */
   listPendingEmbeddings(limit: number): MemoryRecord[];
 
-  updateEmbedding(memoryId: string, vector: Float32Array): void;
+  updateEmbedding(memoryId: string, vector: Float32Array): boolean;
 
   /**
    * Maintenance & pruning operations (Stage 5).
    */
+  pruneMetadata(aggressive: boolean, dryRun: boolean): {
+    expiredArchived: number; duplicatesMerged: number; decayedArchived: number;
+  };
   archiveExpiredMemories(nowIso: string, dryRun: boolean): number;
   deduplicateActiveMemories(dryRun: boolean): number;
   archiveDecayedEpisodicMemories(cutoffIso: string, maxAccessCount: number, dryRun: boolean): number;
@@ -146,6 +155,6 @@ export interface IMemoryStorageAdapter {
 }
 
 export interface IStoragePool {
-  getAdapter(identity: ResolvedRepoIdentity): IMemoryStorageAdapter;
+  withAdapter<T>(identity: ResolvedRepoIdentity, use: (adapter: IMemoryStorageAdapter) => T | Promise<T>): Promise<T>;
   closeAll(): void;
 }

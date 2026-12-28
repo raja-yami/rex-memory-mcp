@@ -1,23 +1,17 @@
 import type { IMemoryStorageAdapter } from "../storage/interfaces.js";
+import { AUTHORITY_RANK } from "../types/memory.js";
 import type {
   ClassifiedMemoryCandidate,
   ConflictAnalysisResult,
   DetectedConflict,
   MemoryRecord,
-  SourceAuthority,
 } from "../types/memory.js";
-
-const AUTHORITY_RANK: Record<SourceAuthority, number> = {
-  user_explicit: 3,
-  verified_code: 2,
-  agent_inferred: 1,
-};
 
 /**
  * Stage 3: Conflict Resolution & Dynamic Validity Analysis.
  *
  * Keeps project memory accurate as plans evolve mid-development without using a heavy local LLM:
- * 1. Exact content_hash deduplication (zero re-embedding overhead).
+ * 1. Exact content_hash deduplication under the batch writer lock.
  * 2. Explicit `supersedesIds` propagation.
  * 3. Deterministic `topicKey` superseding (guarded by `sourceAuthority` hierarchy).
  * 4. High vector similarity + file/symbol overlap conflict detection.
@@ -27,9 +21,15 @@ export function analyzeMemoryConflicts(
   candidateVector: Float32Array | null,
   adapter: IMemoryStorageAdapter
 ): ConflictAnalysisResult {
+  // Explicit targets must also be valid when the content is a duplicate.
+  adapter.validateSupersedeTargets(candidate.supersedesIds, candidate.sourceAuthority);
+
   // 1. Exact duplicate check
   const exactDup = adapter.findByContentHash(candidate.contentHash);
   if (exactDup) {
+    if (candidate.supersedesIds.length) {
+      throw new Error("Duplicate content with supersedes_ids: use memory_resolve_conflict to merge.");
+    }
     return {
       exactDuplicateOfId: exactDup.id,
       idsToAutoSupersede: [],

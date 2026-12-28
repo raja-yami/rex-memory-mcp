@@ -41,11 +41,12 @@ export async function retrieveMemoriesTwoStage(
   query: RetrievalQuery,
   adapter: IMemoryStorageAdapter,
   embeddingProvider: IEmbeddingProvider,
-  hotCache: HotMemoryCache
+  hotCache: HotMemoryCache,
+  canonicalRoot = adapter.canonicalRoot
 ): Promise<RetrievalResult> {
   const currentDataVersion = adapter.getDataVersion();
   const normalizedActiveFiles = (query.activeFiles ?? [])
-    .map((f) => normalizeRelativeFilePath(f, adapter.canonicalRoot))
+    .map((f) => normalizeRelativeFilePath(f, canonicalRoot))
     .filter(Boolean);
 
   const cacheKey = JSON.stringify({
@@ -58,7 +59,7 @@ export async function retrieveMemoriesTwoStage(
     embReady: embeddingProvider.isReady(),
   });
 
-  const cached = hotCache.getQueryResult(adapter.repoId, currentDataVersion, cacheKey);
+  const cached = hotCache.getQueryResult(adapter, currentDataVersion, cacheKey);
   if (cached) {
     return cached;
   }
@@ -88,7 +89,7 @@ export async function retrieveMemoriesTwoStage(
     query.query,
     normalizedActiveFiles,
     [],
-    adapter.canonicalRoot
+    canonicalRoot
   );
   const graphMemoryIds = adapter.findMemoriesByEntities(
     queryEntities.filePaths,
@@ -129,20 +130,6 @@ export async function retrieveMemoriesTwoStage(
     ...graphIdSet,
     ...contextualPinned.map((m) => m.id),
   ]);
-
-  if (candidateIds.size === 0) {
-    const emptyResult: RetrievalResult = {
-      repoId: adapter.repoId,
-      tokensUsed: 0,
-      maxTokens: query.maxTokens,
-      omittedCount: 0,
-      retrievalMode,
-      cacheHit: false,
-      items: [],
-    };
-    hotCache.setQueryResult(adapter.repoId, currentDataVersion, cacheKey, emptyResult);
-    return emptyResult;
-  }
 
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -272,29 +259,27 @@ export async function retrieveMemoriesTwoStage(
     .sort((a, b) => b.score - a.score);
 
   // --- Strict Token Budget Packing ---
-  const packed = packWithinTokenBudget(
-    diversified,
-    query.maxTokens,
-    // Account for compact JSON metadata wrapper tokens per entry (~14 tokens)
-    (item) => item.tokenCount + 14,
-    20
-  );
-
-  if (packed.packed.length > 0) {
-    adapter.touchMemoryAccess(packed.packed.map((i) => i.id));
-  }
-
-  const postReadDataVersion = adapter.getDataVersion();
-  const result: RetrievalResult = {
+  const result = packWithinTokenBudget(diversified, {
     repoId: adapter.repoId,
-    tokensUsed: packed.tokensUsed,
     maxTokens: query.maxTokens,
-    omittedCount: packed.omittedCount,
     retrievalMode,
-    cacheHit: false,
-    items: packed.packed,
-  };
+  });
 
-  hotCache.setQueryResult(adapter.repoId, postReadDataVersion, cacheKey, result);
+  if (result.items.length > 0) {
+    adapter.touchMemoryAccess(result.items.map((i) => i.id));
+  }
+  const postReadDataVersion = adapter.getDataVersion();
+  if (currentDataVersion === postReadDataVersion) {
+    const included = new Set(result.items.map((item) => item.id));
+    let expiresAt = Infinity;
+    for (const record of validCandidates) {
+      if (included.has(record.id) && record.status === "active" && record.expiresAt) {
+        expiresAt = Math.min(expiresAt, Date.parse(record.expiresAt));
+      }
+    }
+    hotCache.setQueryResult(adapter, postReadDataVersion, cacheKey, result, expiresAt);
+  } else {
+    hotCache.invalidateRepo(adapter.repoId);
+  }
   return result;
 }

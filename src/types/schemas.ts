@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+const SafeText = z.string().regex(/^[^\u0000]*$/, "Null bytes are not allowed.");
+const ProjectPath = SafeText.trim().min(1).max(4096);
+const MemoryId = z.string().max(96).regex(/^mem_[a-zA-Z0-9_-]+$/, "Invalid memory ID.");
+const FilePath = SafeText.trim().min(1).max(260).refine(
+  (value) => !value.split(/[\\/]/).includes(".."),
+  "Parent path segments are not allowed."
+);
+
 export const MemoryTierSchema = z.enum(["working", "episodic", "semantic", "procedural"]);
 
 export const SourceAuthoritySchema = z.enum([
@@ -9,8 +17,7 @@ export const SourceAuthoritySchema = z.enum([
 ]);
 
 export const MemoryEntryInputSchema = z.object({
-  content: z
-    .string()
+  content: SafeText.trim()
     .min(3)
     .max(4000)
     .describe(
@@ -19,25 +26,24 @@ export const MemoryEntryInputSchema = z.object({
   tier: MemoryTierSchema.describe(
     "Memory layer: 'working' (active session task/plan), 'episodic' (bug root-cause, failed attempt, temporary fix), 'semantic' (stable architecture, module contract, design decision), or 'procedural' (coding convention, project rule, workflow guardrail)."
   ),
-  topic_key: z
-    .string()
+  topic_key: SafeText
     .max(120)
     .optional()
     .describe(
       "Canonical lowercase dot-key in English (e.g. 'db.driver', 'auth.jwt_rotation', 'build.bundler'). Storing a new entry with an existing topic_key automatically supersedes outdated plans on that topic."
     ),
   file_paths: z
-    .array(z.string().max(260))
+    .array(FilePath)
     .max(25)
     .optional()
     .describe("Relative repository file paths associated with this memory (e.g. ['src/server.ts'])."),
   symbols: z
-    .array(z.string().max(120))
+    .array(SafeText.max(120))
     .max(25)
     .optional()
     .describe("Code identifiers, class/function names, or error codes (e.g. ['SqliteStorageAdapter', 'ERR_SQLITE_BUSY'])."),
   tags: z
-    .array(z.string().max(64))
+    .array(SafeText.max(64))
     .max(15)
     .optional()
     .describe("Short English classification tags."),
@@ -45,7 +51,7 @@ export const MemoryEntryInputSchema = z.object({
     "Authority level: 'user_explicit' (stated/approved by user), 'verified_code' (confirmed in source/tests), or 'agent_inferred'."
   ),
   supersedes_ids: z
-    .array(z.string())
+    .array(MemoryId)
     .max(20)
     .optional()
     .describe("Explicit IDs of older memories invalidated or replaced by this entry."),
@@ -58,12 +64,10 @@ export const MemoryEntryInputSchema = z.object({
 });
 
 export const MemoryStoreToolSchema = {
-  project_path: z
-    .string()
+  project_path: ProjectPath
     .optional()
     .describe("Absolute path to the active project/repository root for strict memory isolation."),
-  session_id: z
-    .string()
+  session_id: SafeText
     .max(120)
     .optional()
     .describe("Optional current coding session identifier."),
@@ -75,24 +79,25 @@ export const MemoryStoreToolSchema = {
 };
 
 export const MemoryRetrieveToolSchema = {
-  query: z
-    .string()
+  query: SafeText.trim()
     .min(2)
     .max(1000)
     .describe(
       "IMPORTANT: Formulate the search query in concise technical English keywords/phrases (regardless of user chat language) to align with the English vector & BM25 index."
     ),
-  project_path: z
-    .string()
+  project_path: ProjectPath
     .optional()
     .describe("Absolute path to the active project/repository root."),
   active_files: z
-    .array(z.string().max(260))
+    .array(FilePath)
     .max(20)
     .optional()
     .describe("Relative paths of files currently being viewed or edited for 1-hop graph boosting and procedural rule matching."),
   tiers: z
     .array(MemoryTierSchema)
+    .min(1)
+    .max(4)
+    .refine((tiers) => new Set(tiers).size === tiers.length, "Tiers must be unique.")
     .optional()
     .describe("Optional subset of memory tiers to search (defaults to all active tiers)."),
   max_tokens: z
@@ -101,37 +106,33 @@ export const MemoryRetrieveToolSchema = {
     .min(100)
     .max(8000)
     .default(1200)
-    .describe("Strict upper token budget for returned memories (default: 1200). Output never exceeds this budget."),
+    .describe("Estimated token limit for the complete JSON response (default: 1200). File and symbol lists may be shortened."),
   include_history: z
     .boolean()
     .default(false)
     .describe("Set true only when auditing superseded/archived project decisions."),
-  session_id: z
-    .string()
+  session_id: SafeText
     .max(120)
     .optional()
     .describe("Optional session ID to prioritize current working memory."),
 };
 
 export const MemoryResolveConflictToolSchema = {
-  project_path: z
-    .string()
+  project_path: ProjectPath
     .optional()
     .describe("Absolute path to the active project/repository root."),
-  winning_id: z
-    .string()
+  winning_id: MemoryId
     .optional()
     .describe("ID of the memory to keep active (required when resolution is 'keep_winner')."),
   losing_ids: z
-    .array(z.string())
+    .array(MemoryId)
     .min(1)
     .max(30)
     .describe("IDs of conflicting or outdated memories to mark as superseded/invalidated."),
   resolution: z
     .enum(["keep_winner", "merge", "invalidate_all"])
     .describe("Conflict resolution action: keep winning_id, merge into a new English entry, or invalidate all listed IDs."),
-  merged_content: z
-    .string()
+  merged_content: SafeText.trim()
     .min(3)
     .max(4000)
     .optional()
@@ -141,21 +142,18 @@ export const MemoryResolveConflictToolSchema = {
   merged_tier: MemoryTierSchema.optional().describe(
     "Tier for the newly merged memory (defaults to 'semantic')."
   ),
-  merged_topic_key: z
-    .string()
+  merged_topic_key: SafeText
     .max(120)
     .optional()
     .describe("Optional canonical topic_key for the merged memory."),
-  reason: z
-    .string()
+  reason: SafeText
     .max(500)
     .optional()
     .describe("Brief English audit note explaining why the plan or architecture changed."),
 };
 
 export const MemoryPruneToolSchema = {
-  project_path: z
-    .string()
+  project_path: ProjectPath
     .optional()
     .describe("Absolute path to the active project/repository root."),
   strategy: z
@@ -171,8 +169,7 @@ export const MemoryPruneToolSchema = {
 };
 
 export const MemoryStatusToolSchema = {
-  project_path: z
-    .string()
+  project_path: ProjectPath
     .optional()
     .describe("Absolute path to the active project/repository root."),
 };
