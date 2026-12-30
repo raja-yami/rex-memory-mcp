@@ -125,6 +125,9 @@ test("an allowed root that is itself reached through a symlink still matches", a
   assert.ok((await resolverFor([allowed])).resolve(path.join(alias, "proj")).repoId);
 });
 
+function outsideOfAll(base) {
+  return path.join(base, "elsewhere");
+}
 test("the Git root Rex would use must be inside the allowed roots too", async (t) => {
   const { allowed } = layout(t);
   // Repository root = allowed. A project below it resolves to the root, which is allowed.
@@ -136,7 +139,20 @@ test("the Git root Rex would use must be inside the allowed roots too", async (t
   mkdir(base, ".git");
   const deep = mkdir(base, "work", "app");
   const narrow = await resolverFor([path.join(base, "work")]);
+  // Task 1.16: when the Git root is what fails, the message names that root as the repository root
+  // (an ancestor of the path sent), so the operator can see why. It never lists the allowed roots.
+  // Compare on the last folder name only: Git and path.resolve can spell the same root differently (8.3 names on Windows).
+  const rootName = path.basename(base).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   assertNotAllowed(() => narrow.resolve(deep), { mention: ["app"], hide: [path.join(base, ".git")] });
+  assert.throws(() => narrow.resolve(deep), (err) => {
+    assert.match(err.message, new RegExp(`Git repository root '[^']*${rootName}'`));
+    return true;
+  });
+  // A path that fails on its own does not get a repository root in the message.
+  assert.throws(() => narrow.resolve(outsideOfAll(base)), (err) => {
+    assert.ok(!err.message.includes("Git repository root"), err.message);
+    return true;
+  });
 });
 
 test("workspace roots from the MCP client are checked as well", async (t) => {

@@ -77,7 +77,7 @@ export class RepoResolver {
     // path outside every allowed root can never end up with a Git root inside one. This also keeps
     // Rex from reading `.git` files outside the allowed roots.
     if (!this.isAllowed(basePath)) {
-      throw notAllowed(describeSource(source, basePath), false);
+      throw notAllowed(describeSource(source, basePath));
     }
 
     const normalizedInput = normalizeCanonicalPath(basePath);
@@ -91,7 +91,7 @@ export class RepoResolver {
     // The root Rex keys the database on must be inside the allowed roots too (the repository may
     // start above the allowed root).
     if (!this.isAllowed(effectiveRootRaw)) {
-      throw notAllowed(describeSource(source, basePath), true);
+      throw notAllowed(describeSource(source, basePath), effectiveRootRaw);
     }
 
     const rawFolderName = path.basename(effectiveRootRaw) || "workspace";
@@ -137,10 +137,13 @@ function describeSource(source: ResolvedRepoIdentity["resolutionSource"], basePa
   return `the server working directory '${basePath}'`;
 }
 
-/** Message names only what the caller sent, never the allowed roots or the resolved repository root. */
-function notAllowed(described: string, viaRepositoryRoot: boolean): RexError {
-  const what = viaRepositoryRoot
-    ? `The Git repository that contains ${described} is outside the roots allowed by REX_ALLOWED_ROOTS.`
+/**
+ * The message never lists the allowed roots. It names the path the caller sent. When the Git root is what
+ * failed, it also names that root, which is an ancestor of the path sent, so the operator can see why.
+ */
+function notAllowed(described: string, repositoryRoot?: string): RexError {
+  const what = repositoryRoot
+    ? `The Git repository root '${path.resolve(repositoryRoot)}' that contains ${described} is outside the roots allowed by REX_ALLOWED_ROOTS.`
     : `${described} is outside the roots allowed by REX_ALLOWED_ROOTS.`;
   return new RexError(
     "PROJECT_PATH_NOT_ALLOWED",
