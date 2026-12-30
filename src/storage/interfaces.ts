@@ -9,6 +9,18 @@ import type {
   ResolvedRepoIdentity,
 } from "../types/memory.js";
 
+/**
+ * How the configured embedding model compares with the vector index stored in the database.
+ * Anything other than `ok` disables vector search and vector writes for that database.
+ */
+export type EmbeddingIndexStatus = "ok" | "mismatch_dims" | "mismatch_model";
+export interface EmbeddingIndexState {
+  status: EmbeddingIndexStatus;
+  /** Dimension of the vector table actually in the database (`embedding float[N]`). */
+  indexDimensions: number;
+  /** Model recorded in `rex_meta` when the index was built. */
+  indexModel: string;
+}
 export interface VectorSearchHit {
   memoryId: string;
   similarity: number;
@@ -56,6 +68,8 @@ export interface IMemoryStorageAdapter {
    * mutations from sibling IDE windows and invalidate stale in-memory LRU cache entries.
    */
   getDataVersion(): number;
+  /** Compares the configured embedding model with the stored vector index. */
+  getEmbeddingIndexState(): EmbeddingIndexState;
 
   /** Executes synchronous storage work under one writer lock. */
   writeBatch(fn: () => undefined): void;

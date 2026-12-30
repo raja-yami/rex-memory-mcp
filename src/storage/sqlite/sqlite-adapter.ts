@@ -21,6 +21,7 @@ import type {
   SourceAuthority,
 } from "../../types/memory.js";
 import type {
+  EmbeddingIndexState,
   IMemoryStorageAdapter,
   LexicalSearchHit,
   PersistMemoryInput,
@@ -57,6 +58,8 @@ const LIVE = "status = 'active' AND (expires_at IS NULL OR expires_at > strftime
 const LIVE_JOIN = "m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
 
 let nextGeneration = 0;
+// Embedding mismatches are logged once per process and database, not on every reconnect.
+const warnedMismatches = new Set<string>();
 
 export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   public readonly connectionGeneration = ++nextGeneration;
@@ -68,6 +71,11 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   private readonly embeddingModel: string;
   private readonly db: DatabaseSync;
   private sqliteVecEnabled = false;
+  private embeddingIndex: EmbeddingIndexState = {
+    status: "ok",
+    indexDimensions: LEGACY_EMBEDDING_DIMS,
+    indexModel: LEGACY_EMBEDDING_MODEL,
+  };
   private closed = false;
   private writing = false;
 
@@ -126,6 +134,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       // Only creates the table when it is missing, using the dimension recorded in rex_meta.
       this.db.exec(buildVecTableDdl(this.readEmbeddingMeta()?.dims ?? this.embeddingDims));
     }
+    this.evaluateEmbeddingIndex();
     this.ensureActiveHashIndex();
   }
 
@@ -250,7 +259,8 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
   public persistAtomic(input: PersistMemoryInput): MemoryRecord {
     const { id, candidate, vector, supersedeIds, conflictWithIds } = input;
-    const normalizedVec = vector ? normalizeL2(vector) : null;
+    // On an embedding mismatch the vector is dropped and the row stays pending.
+    const normalizedVec = vector && this.vectorsUsable() ? normalizeL2(vector) : null;
     const embeddingStatus: EmbeddingStatus = normalizedVec
       ? "ready"
       : candidate.requiresEmbedding
@@ -394,6 +404,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       includeHistory?: boolean;
     }
   ): VectorSearchHit[] {
+    if (!this.vectorsUsable()) return [];
     const normQuery = normalizeL2(queryVector);
     const limit = Math.max(1, Math.min(options.limit, 100));
 
@@ -632,6 +643,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   }
 
   public listPendingEmbeddings(limit: number): MemoryRecord[] {
+    if (!this.vectorsUsable()) return [];
     const safeLimit = Math.max(1, Math.min(limit, 100));
     const rows = this.db
       .prepare(
@@ -645,6 +657,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   }
 
   public updateEmbedding(memoryId: string, vector: Float32Array): boolean {
+    if (!this.vectorsUsable()) return false;
     const norm = normalizeL2(vector);
     const bytes = float32ToBytes(norm);
     return this.runInTransaction(() => {
@@ -892,6 +905,49 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const model = values.get("embedding_model_id");
     const dims = Number.parseInt(values.get("embedding_dims") ?? "", 10);
     return model && Number.isFinite(dims) ? { model, dims } : null;
+  }
+
+  public getEmbeddingIndexState(): EmbeddingIndexState {
+    return { ...this.embeddingIndex };
+  }
+
+  /** Vectors are read and written only while the configuration matches the stored index. */
+  private vectorsUsable(): boolean {
+    return this.embeddingIndex.status === "ok";
+  }
+
+  /**
+   * Compares the configuration with `rex_meta` and with the real `memories_vec` definition.
+   * A mismatch never changes stored data: it only turns vector search and vector writes off.
+   */
+  private evaluateEmbeddingIndex(): void {
+    const meta = this.readEmbeddingMeta() ?? { model: LEGACY_EMBEDDING_MODEL, dims: LEGACY_EMBEDDING_DIMS };
+    const vecSql = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'")
+      .get()?.sql;
+    const tableDims = parseVecTableDimensions(vecSql === undefined ? null : String(vecSql));
+    const indexDimensions = tableDims ?? meta.dims;
+
+    let status: EmbeddingIndexState["status"] = "ok";
+    if (indexDimensions !== meta.dims || indexDimensions !== this.embeddingDims) {
+      status = "mismatch_dims";
+    } else if (meta.model !== this.embeddingModel) {
+      status = "mismatch_model";
+    }
+    this.embeddingIndex = { status, indexDimensions, indexModel: meta.model };
+
+    if (status !== "ok") {
+      const key = `${this.dbPath}|${status}|${this.embeddingModel}|${this.embeddingDims}`;
+      if (!warnedMismatches.has(key)) {
+        warnedMismatches.add(key);
+        logger.warn(
+          `Embedding index mismatch (${status}) for repo '${this.repoId}': configured model '${this.embeddingModel}' ` +
+          `(${this.embeddingDims} dims), index built with '${meta.model}' (${indexDimensions} dims). ` +
+          "Vector search and vector writes are disabled; BM25 search keeps working. " +
+          "Restore the previous REX_EMBEDDING_MODEL and REX_EMBEDDING_DIMS to resume vector search."
+        );
+      }
+    }
   }
 
   /**
