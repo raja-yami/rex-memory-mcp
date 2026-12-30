@@ -112,6 +112,8 @@ A missing `memories_fts` table is rebuilt even on schema v2. On first open, the 
 | `REX_SHARE_WORKTREES` | `false` | Set `true` to share one `repo_id` across clones/worktrees with identical git origin. |
 | `REX_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, or `silent` (always emitted to `stderr`). |
 
+> **Warning: do not change `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` on an existing database.** The vector table is created once with the dimension that was configured at that time, and Rex does not detect or repair a later mismatch. `memory_status` can then report the new dimension while the index still uses the old one. Keep both values unchanged until a release that tracks the model in the database (planned for 0.2.0) is available. To use a different model now, point `REX_MEMORY_DIR` at a new, empty directory.
+
 ## Development & Testing
 
 After `npm ci`, run these checks from the repository root. Build before testing so the tests use the latest compiled code.
