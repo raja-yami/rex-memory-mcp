@@ -31,7 +31,12 @@ import {
   buildVecTableDdl,
   CORE_SQLITE_DDL,
   CURRENT_SQLITE_SCHEMA_VERSION,
+  EMBEDDING_SCHEMA_VERSION,
+  LEGACY_EMBEDDING_DIMS,
+  LEGACY_EMBEDDING_MODEL,
   MEMORIES_FTS_DDL,
+  parseVecTableDimensions,
+  REX_META_DDL,
 } from "./schema.js";
 
 export interface SqliteAdapterOptions {
@@ -39,6 +44,8 @@ export interface SqliteAdapterOptions {
   canonicalRoot: string;
   dbPath: string;
   embeddingDims: number;
+  /** Configured embedding model ID. Defaults to the v0.1.x model when omitted. */
+  embeddingModel?: string;
   busyTimeoutMs: number;
   cacheSizeKib: number;
 }
@@ -58,6 +65,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
   private readonly dbPath: string;
   private readonly embeddingDims: number;
+  private readonly embeddingModel: string;
   private readonly db: DatabaseSync;
   private sqliteVecEnabled = false;
   private closed = false;
@@ -68,6 +76,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.canonicalRoot = options.canonicalRoot;
     this.dbPath = options.dbPath;
     this.embeddingDims = options.embeddingDims;
+    this.embeddingModel = options.embeddingModel ?? LEGACY_EMBEDDING_MODEL;
 
     fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
 
@@ -104,12 +113,18 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       PRAGMA cache_size = -${Math.max(2000, Math.floor(options.cacheSizeKib))};
     `);
 
+    // A database without a `memories` table is new. Every other database predates this open
+    // and, if it has no `rex_meta`, was built by v0.1.x with the legacy embedding configuration.
+    const preexisting = Boolean(
+      this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories'").get()
+    );
     // FTS creation belongs to the migration so a missing v2 index remains detectable.
     this.db.exec(CORE_SQLITE_DDL);
-    this.ensureSchemaMigrations();
+    this.ensureSchemaMigrations(preexisting);
 
     if (this.sqliteVecEnabled) {
-      this.db.exec(buildVecTableDdl(this.embeddingDims));
+      // Only creates the table when it is missing, using the dimension recorded in rex_meta.
+      this.db.exec(buildVecTableDdl(this.readEmbeddingMeta()?.dims ?? this.embeddingDims));
     }
     this.ensureActiveHashIndex();
   }
@@ -869,7 +884,39 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.db.close();
   }
 
-  private ensureSchemaMigrations(): void {
+  private readEmbeddingMeta(): { model: string; dims: number } | null {
+    const rows = this.db
+      .prepare("SELECT key, value FROM rex_meta WHERE key IN ('embedding_model_id', 'embedding_dims')")
+      .all();
+    const values = new Map(rows.map((r) => [String(r.key), String(r.value)]));
+    const model = values.get("embedding_model_id");
+    const dims = Number.parseInt(values.get("embedding_dims") ?? "", 10);
+    return model && Number.isFinite(dims) ? { model, dims } : null;
+  }
+
+  /**
+   * Records which model and dimension built the vector index. Runs inside the 2 -> 3 migration
+   * transaction and never overwrites an existing value, so repeating it is harmless.
+   * - New database: the current configuration.
+   * - v0.1.x database: the legacy model, and the dimension of the existing vector table
+   *   (the legacy dimension when there is none).
+   */
+  private initEmbeddingMeta(preexisting: boolean): void {
+    this.db.exec(REX_META_DDL);
+    const vecSql = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'")
+      .get()?.sql;
+    const model = preexisting ? LEGACY_EMBEDDING_MODEL : this.embeddingModel;
+    const dims = preexisting
+      ? parseVecTableDimensions(vecSql === undefined ? null : String(vecSql)) ?? LEGACY_EMBEDDING_DIMS
+      : this.embeddingDims;
+    const insert = this.db.prepare("INSERT OR IGNORE INTO rex_meta (key, value) VALUES (?, ?)");
+    insert.run("embedding_model_id", model);
+    insert.run("embedding_dims", String(dims));
+    insert.run("embedding_schema_version", String(EMBEDDING_SCHEMA_VERSION));
+  }
+
+  private ensureSchemaMigrations(preexisting: boolean): void {
     const versionRow = this.db.prepare("PRAGMA user_version").get();
     const currentVersion = Number(versionRow?.user_version ?? 0);
 
@@ -927,6 +974,10 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
             `Rebuilt memories_fts (schema v${CURRENT_SQLITE_SCHEMA_VERSION}) for '${this.repoId}' (${totalMemories} records).`
           );
         }
+      }
+
+      if (currentVersion < 3) {
+        this.initEmbeddingMeta(preexisting);
       }
 
       if (currentVersion < CURRENT_SQLITE_SCHEMA_VERSION) {

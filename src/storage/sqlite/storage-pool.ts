@@ -37,6 +37,7 @@ export class SqliteStoragePool implements IStoragePool {
         repoId, canonicalRoot,
         dbPath: path.join(this.config.reposDir, repoId, "memory.db"),
         embeddingDims: this.config.embeddingDims,
+        embeddingModel: this.config.embeddingModel,
         busyTimeoutMs: this.config.sqliteBusyTimeoutMs,
         cacheSizeKib: this.config.sqliteCacheSizeKib,
       });
