@@ -1,6 +1,6 @@
 # Rex Memory MCP trust model
 
-Status: describes v0.1.1 behavior, derived from `src/core/repo-resolver.ts`, `src/types/schemas.ts`, and `src/pipeline/stage3-conflict.ts`. Items marked "Planned" are not implemented.
+Status: describes v0.1.1 behavior plus the Phase 1B and 1C options, derived from `src/core/repo-resolver.ts`, `src/core/trust.ts`, `src/types/schemas.ts`, and `src/pipeline/stage3-conflict.ts`. Items marked "Planned" are not implemented.
 
 ## Assumption: one trusted local client
 
@@ -31,7 +31,16 @@ What this means for trust:
 - The upward `.git` search stops at the home directory and the temp directory. A path that starts inside the temp directory never searches outside it.
 - Path normalization (real path, lowercase on Windows) exists so one project maps to one `repo_id`. It is not an access check.
 
-Planned: an allow-list of roots (`REX_ALLOWED_ROOTS`, plan task 1.10).
+### Option: `REX_ALLOWED_ROOTS`
+
+Off by default. When set, Rex only accepts a project whose root is the same as, or inside, one of the listed roots. Without it, behavior is as described above.
+
+- Format: absolute paths separated by the platform delimiter (`;` on Windows, `:` on Linux and macOS). A relative entry stops the server at start. Unset or empty turns the option off.
+- The check runs inside the resolver on every path that selects a project, whatever its source: `project_path`, the first MCP workspace root, the server working directory, the two `memory://` resources, and `--reindex --project`. It runs twice: on the path as given (before Rex reads any `.git` file), and on the Git root Rex would use. If the Git repository starts above an allowed root, the call is rejected.
+- Paths are compared in the canonical form Rex already uses: real path, `..` resolved, lowercase on Windows only. A path that does not exist yet is resolved through its closest existing parent, so `<root>/link/new` with `link` pointing outside is rejected. A symlink that cannot be resolved is treated as outside.
+- A rejected call fails with `PROJECT_PATH_NOT_ALLOWED` before anything is read from the project or written. The message repeats only the path the client sent. It does not list the allowed roots or the repository root.
+
+What it does not do: it does not authenticate the client, and it does not protect a path inside an allowed root from another client that is also allowed to use it. Roots are read when the server starts. Changing the variable needs a restart.
 
 ## `source_authority` is a client-supplied claim
 
@@ -46,7 +55,23 @@ The value only affects conflict handling (`stage3-conflict.ts` and `validateSupe
 
 So authority is a safeguard against accidental overwrite by a well-behaved agent. It is not a security boundary. A client that sets `user_explicit` on its own entries can supersede anything below or at that rank.
 
-Planned: a cap on the authority accepted from payloads (`REX_MAX_AUTHORITY`, plan tasks 1.11 and 1.12).
+### Option: `REX_MAX_AUTHORITY`
+
+Off by default. Set it to `user_explicit`, `verified_code`, or `agent_inferred` (letter case and surrounding spaces are ignored). It is the highest `source_authority` a client may send. Any other value stops the server at start and the message lists the valid values.
+
+- Only `memory_store` takes an authority from the client (`entries[].source_authority`). A test lists the tool schemas and fails if another tool gains such a field.
+- Rex rejects, it does not lower (`docs/decisions/0003-reject-excess-authority.md`). If any entry in a batch is above the limit, the whole call fails with `AUTHORITY_EXCEEDS_LIMIT` before the project is resolved, anything is embedded, or anything is written. The message names the field (`entries[i].source_authority`), the value sent, the limit, and how to fix it: send a lower value, or have the operator change `REX_MAX_AUTHORITY`. An entry without `source_authority` counts as `agent_inferred`.
+- The supersede rules in `stage3-conflict.ts` are unchanged.
+
+Limits that remain:
+
+- The client still chooses the authority. The option only caps the highest level it can claim. A client can send the cap value on every entry. This is why neither option makes Rex safe for clients that do not trust each other.
+- `memory_resolve_conflict` with `resolution: "merge"` is not covered. It takes no authority from the client, but it stores the merged entry as `user_explicit` whatever the limit is. A client can use it to create an active `user_explicit` entry even when `REX_MAX_AUTHORITY=agent_inferred`. This is open as a follow-up (see the PR notes).
+- Entries stored before the option was set keep the authority they have.
+
+### The two options do not make Rex safe for untrusted clients
+
+`REX_ALLOWED_ROOTS` limits where a client can read and write. `REX_MAX_AUTHORITY` limits the highest authority a client can claim. Neither identifies a client, separates two clients from each other, or checks that a claim is true. Rex still assumes one trusted local client. They reduce the damage a confused or over-eager agent can do.
 
 ## Isolation between repositories is storage separation only
 
@@ -71,9 +96,10 @@ Annotations a client sees: `memory_status` is read-only and idempotent. `memory_
 
 `rex-memory-mcp --reindex` rebuilds a repository's vector index and may download the embedding model. It is not an MCP tool, so a connected client cannot start it. The person who runs the server decides when to rebuild. An embedding model mismatch (see `embeddingEngine.indexStatus` in `memory_status`) only turns vector search off. It does not delete or change stored memories.
 
-## Recommendations until the planned options exist
+## Recommendations
 
 - Use Rex with clients and agents you already trust with your files.
 - Keep `REX_MEMORY_DIR` inside your user profile and do not share it.
 - Tell agents to omit secrets from memory content.
 - Review `source_authority: user_explicit` entries when they come from an agent.
+- Set `REX_ALLOWED_ROOTS` to the directories you work in, and `REX_MAX_AUTHORITY=verified_code` or `agent_inferred` when agents should not claim user approval. Both are off until you set them.
