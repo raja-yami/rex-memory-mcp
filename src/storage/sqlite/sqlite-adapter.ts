@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import * as sqliteVec from "sqlite-vec";
 import { logger } from "../../core/logger.js";
 import { normalizeRelativeFilePath } from "../../core/repo-resolver.js";
@@ -49,6 +50,11 @@ export interface SqliteAdapterOptions {
   embeddingModel?: string;
   busyTimeoutMs: number;
   cacheSizeKib: number;
+  /**
+   * Open for inspection only: never creates the directory or file, never migrates, never writes DDL,
+   * and never loads `sqlite-vec`. Throws when the database file does not exist.
+   */
+  readOnly?: boolean;
 }
 
 type SqlRow = Record<string, SQLOutputValue>;
@@ -56,6 +62,29 @@ type SqlRow = Record<string, SQLOutputValue>;
 // ISO timestamps use millisecond precision in UTC.
 const LIVE = "status = 'active' AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
 const LIVE_JOIN = "m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+
+/**
+ * Opens an existing database without writing to it or creating any file.
+ * A WAL-mode database normally needs a `-shm` file, which SQLite creates on a read-only connection.
+ * When neither `-wal` nor `-shm` exists, no process has the database open, so it is opened
+ * `immutable` (no locking, no side files). Otherwise a normal read-only connection reads the WAL.
+ */
+function openReadOnlyDatabase(dbPath: string): DatabaseSync {
+  if (!fs.existsSync(dbPath)) throw new Error(`No database exists at ${dbPath}.`);
+  const inUse = fs.existsSync(`${dbPath}-wal`) || fs.existsSync(`${dbPath}-shm`);
+  return inUse
+    ? new DatabaseSync(dbPath, { readOnly: true })
+    : new DatabaseSync(`${pathToFileURL(dbPath).href}?immutable=1`, { readOnly: true });
+}
+
+function sqliteVecAvailable(): boolean {
+  try {
+    return fs.existsSync(sqliteVec.getLoadablePath());
+  } catch (err) {
+    logger.debug("sqlite-vec loadable path unavailable", err);
+    return false;
+  }
+}
 
 let nextGeneration = 0;
 // Embedding mismatches are logged once per process and database, not on every reconnect.
@@ -65,6 +94,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   public readonly connectionGeneration = ++nextGeneration;
   public readonly repoId: string;
   public readonly canonicalRoot: string;
+  public readonly readOnly: boolean;
 
   private readonly dbPath: string;
   private readonly embeddingDims: number;
@@ -85,13 +115,18 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.dbPath = options.dbPath;
     this.embeddingDims = options.embeddingDims;
     this.embeddingModel = options.embeddingModel ?? LEGACY_EMBEDDING_MODEL;
+    this.readOnly = options.readOnly === true;
 
-    fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
-
-    this.db = new DatabaseSync(this.dbPath, { allowExtension: true });
+    if (this.readOnly) {
+      this.db = openReadOnlyDatabase(this.dbPath);
+    } else {
+      fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
+      this.db = new DatabaseSync(this.dbPath, { allowExtension: true });
+    }
 
     try {
-      this.initialize(options);
+      if (this.readOnly) this.initializeReadOnly(options);
+      else this.initialize(options);
     } catch (err) {
       this.db.close();
       throw err;
@@ -136,6 +171,30 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     }
     this.evaluateEmbeddingIndex();
     this.ensureActiveHashIndex();
+  }
+
+  /** Inspection setup: no extension, no DDL, no migration, and no journal mode change. */
+  private initializeReadOnly(options: SqliteAdapterOptions): void {
+    // The extension is not loaded, so report whether it could be. Nothing here queries `memories_vec`.
+    this.sqliteVecEnabled = sqliteVecAvailable();
+    this.db.exec(`
+      PRAGMA busy_timeout = ${Math.max(500, Math.floor(options.busyTimeoutMs))};
+      PRAGMA query_only = ON;
+      PRAGMA temp_store = MEMORY;
+      PRAGMA cache_size = -${Math.max(2000, Math.floor(options.cacheSizeKib))};
+    `);
+    if (this.isInitialized()) this.evaluateEmbeddingIndex();
+  }
+
+  /** False for an empty file or a file without Rex tables. Only a read-only adapter can see that. */
+  public isInitialized(): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories'").get());
+  }
+
+  /** The `user_version` stored in the file, and whether opening it for writing would migrate it. */
+  public getSchemaInfo(): { schemaVersion: number; migrationPending: boolean } {
+    const schemaVersion = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
+    return { schemaVersion, migrationPending: schemaVersion < CURRENT_SQLITE_SCHEMA_VERSION };
   }
 
   private ensureActiveHashIndex(): void {
@@ -890,7 +949,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     if (this.closed) return;
     this.closed = true;
     try {
-      this.db.exec("PRAGMA optimize;");
+      if (!this.readOnly) this.db.exec("PRAGMA optimize;");
     } catch (optErr) {
       logger.debug("SQLite PRAGMA optimize skipped on close", optErr);
     }
@@ -898,6 +957,8 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   }
 
   private readEmbeddingMeta(): { model: string; dims: number } | null {
+    // A version 2 database has no rex_meta. Only a read-only adapter can open one without migrating it.
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rex_meta'").get()) return null;
     const rows = this.db
       .prepare("SELECT key, value FROM rex_meta WHERE key IN ('embedding_model_id', 'embedding_dims')")
       .all();
@@ -980,11 +1041,15 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
    * A mismatch never changes stored data: it only turns vector search and vector writes off.
    */
   private evaluateEmbeddingIndex(): void {
-    const meta = this.readEmbeddingMeta() ?? { model: LEGACY_EMBEDDING_MODEL, dims: LEGACY_EMBEDDING_DIMS };
     const vecSql = this.db
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'")
       .get()?.sql;
     const tableDims = parseVecTableDimensions(vecSql === undefined ? null : String(vecSql));
+    // Without rex_meta (version 2, read-only only) use what the migration would record:
+    // the legacy model and the dimension of the existing vector table.
+    const meta = this.readEmbeddingMeta() ?? (this.readOnly
+      ? { model: LEGACY_EMBEDDING_MODEL, dims: tableDims ?? LEGACY_EMBEDDING_DIMS }
+      : { model: LEGACY_EMBEDDING_MODEL, dims: LEGACY_EMBEDDING_DIMS });
     const indexDimensions = tableDims ?? meta.dims;
 
     let status: EmbeddingIndexState["status"] = "ok";
@@ -1102,6 +1167,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   }
 
   private runInTransaction<T>(fn: () => T): T {
+    if (this.readOnly) throw new Error("This storage adapter is read-only.");
     // Nested synchronous writes join the outer transaction and propagate errors.
     if (this.writing) return fn();
     this.db.exec("BEGIN IMMEDIATE");
