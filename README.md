@@ -73,7 +73,7 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
 
 ## Storage and search
 
-Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`.
+Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`. Rex assumes one trusted local client. See [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md) for what `project_path` and `source_authority` do and do not protect.
 
 Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and sets `PRAGMA user_version = 2`.
 
@@ -101,8 +101,8 @@ A missing `memories_fts` table is rebuilt even on schema v2. On first open, the 
 | :--- | :--- | :--- |
 | `REX_MEMORY_DIR` | Windows: `%LOCALAPPDATA%\rex-memory` (fallback `~\AppData\Local\rex-memory`)<br>macOS: `~/Library/Application Support/rex-memory`<br>Linux and other platforms: `$XDG_DATA_HOME/rex-memory` (fallback `~/.local/share/rex-memory`) | Root directory for per-repo databases and shared ONNX cache. |
 | `REX_EMBEDDING_MODE` | `onnx` | `onnx` (lazy q8 ONNX + BM25 fallback) or `bm25-only`. |
-| `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model (change for multilingual if needed). |
-| `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. |
+| `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model. Set it before the first use of a database. Do not change it on an existing database (see the warning below). |
+| `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. Do not change it on an existing database (see the warning below). |
 | `REX_EMBEDDING_IDLE_MS` | `300000` | Idle delay in ms after the last inference finishes before releasing the ONNX pipeline. |
 | `REX_MAX_ACTIVE_REPOS` | `3` | Maximum open repository databases per process. |
 | `REX_HOT_CACHE_MAX_ITEMS` | `250` | Maximum entries in the process-wide query LRU cache. |
@@ -111,6 +111,8 @@ A missing `memories_fts` table is rebuilt even on schema v2. On first open, the 
 | `REX_SQLITE_BUSY_TIMEOUT_MS` | `5000` | SQLite `busy_timeout` (ms) for multi-window concurrency. |
 | `REX_SHARE_WORKTREES` | `false` | Set `true` to share one `repo_id` across clones/worktrees with identical git origin. |
 | `REX_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, or `silent` (always emitted to `stderr`). |
+
+> **Warning: do not change `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` on an existing database.** The vector table is created once with the dimension that was configured at that time, and Rex does not detect or repair a later mismatch. `memory_status` can then report the new dimension while the index still uses the old one. Keep both values unchanged until a release that tracks the model in the database (planned for 0.2.0) is available. To use a different model now, point `REX_MEMORY_DIR` at a new, empty directory.
 
 ## Development & Testing
 

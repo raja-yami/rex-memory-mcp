@@ -1,0 +1,9 @@
+{
+  "gates": [
+    { "name": "typecheck", "cmd": "npm run typecheck", "category": "typecheck" },
+    { "name": "build", "cmd": "npm run build", "category": "build" },
+    { "name": "test", "cmd": "npm run build && npm test", "category": "test" }
+  ],
+  "requiredGates": ["typecheck", "build", "test"],
+  "timeoutMs": 120000
+}

@@ -1,0 +1,41 @@
+name: ONNX real inference
+
+# Downloads the default ONNX model and runs one real embedding through
+# `npm run warmup`. It needs network access and is not part of the merge gate.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  warmup:
+    name: warmup / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Warm up the default model and run one inference
+        env:
+          REX_EMBEDDING_MODE: onnx
+        run: |
+          export REX_MEMORY_DIR="$(mktemp -d)"
+          npm run warmup 2>&1 | tee warmup.log
+          grep -q "Warmup complete" warmup.log
+          grep -q "dimensions=384" warmup.log
+          grep -q "mode=onnx" warmup.log

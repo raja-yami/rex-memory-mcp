@@ -29,7 +29,8 @@
     "typecheck": "tsc --noEmit",
     "start": "node ./dist/index.js",
     "warmup": "node ./dist/index.js --warmup",
-    "test": "node --test ./tests/*.test.mjs"
+    "test": "node --test ./tests/*.test.mjs",
+    "test:pending": "node --test ./tests/pending/*.test.mjs"
   },
   "keywords": [
     "mcp",
