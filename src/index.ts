@@ -1,5 +1,5 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { loadConfig } from "./config/env.js";
+import { loadConfig, type RexConfig } from "./config/env.js";
 import { installStdioGuard, logger, setLogLevel } from "./core/logger.js";
 import { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
 import { createRexMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
@@ -42,6 +42,10 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (args.has("--reindex")) {
+    process.exitCode = await runReindex(config, process.argv.slice(2));
+    return;
+  }
   const orchestrator = new MemoryPipelineOrchestrator(config);
   const mcpServer = createRexMcpServer(orchestrator);
   const transport = new StdioServerTransport();
@@ -75,6 +79,42 @@ async function main(): Promise<void> {
   logger.info(`${SERVER_NAME} v${SERVER_VERSION} listening on stdio (dataDir=${config.dataDir})`);
 }
 
+/**
+ * `--reindex [--project <path>]`: rebuilds the vector index of one repository with the configured
+ * embedding model. Only reachable from the command line, never through an MCP tool.
+ * Returns the process exit code.
+ */
+async function runReindex(config: RexConfig, argv: string[]): Promise<number> {
+  const fail = (message: string): number => {
+    process.stderr.write(`[rex-memory] Reindex failed: ${message}\n`);
+    return 1;
+  };
+  if (config.embeddingMode === "bm25-only") {
+    return fail("REX_EMBEDDING_MODE is 'bm25-only', so there is no embedding model to rebuild the index with. Set REX_EMBEDDING_MODE=onnx and run again.");
+  }
+  const flagIndex = argv.indexOf("--project");
+  const projectPath = flagIndex >= 0 ? argv[flagIndex + 1] : undefined;
+  if (flagIndex >= 0 && (!projectPath || projectPath.startsWith("--"))) {
+    return fail("--project needs a path.");
+  }
+  const orchestrator = new MemoryPipelineOrchestrator(config);
+  try {
+    process.stderr.write(
+      `[rex-memory] Reindexing '${projectPath ?? process.cwd()}' with '${config.embeddingModel}' (${config.embeddingDims} dims) in '${config.dataDir}'...\n`
+    );
+    const result = await orchestrator.reindexEmbeddings(projectPath);
+    process.stderr.write(
+      `[rex-memory] Reindex complete for '${result.repoId}': ${result.reindexed} memories embedded` +
+      `${result.skipped ? `, ${result.skipped} left pending` : ""}. ` +
+      `Index status ${result.previousStatus} -> ok (${result.indexModel}, ${result.indexDimensions} dims).\n`
+    );
+    return 0;
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  } finally {
+    await orchestrator.shutdown();
+  }
+}
 function printHelpToStderr(): void {
   process.stderr.write(
     [
@@ -83,6 +123,7 @@ function printHelpToStderr(): void {
       "Usage:",
       "  npx rex-memory-mcp            Start MCP server over stdio transport",
       "  npx rex-memory-mcp --warmup   Pre-download and verify local quantized ONNX embedding model",
+      "  npx rex-memory-mcp --reindex  Rebuild the vector index with the configured model (add --project <path>; default: current directory)",
       "  npx rex-memory-mcp --version  Print version",
       "  npx rex-memory-mcp --help     Show this help message",
       "",

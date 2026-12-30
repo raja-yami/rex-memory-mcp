@@ -205,6 +205,17 @@ export interface PruneResult {
   consolidationCandidates: ConsolidationCandidateCluster[];
 }
 
+/** Outcome of `--reindex`: the vector index was rebuilt with the configured model. */
+export interface ReindexResult {
+  repoId: string;
+  /** Memories whose vector was written to the new index. */
+  reindexed: number;
+  /** Memories changed during the run. They stay pending and are embedded by normal backfill. */
+  skipped: number;
+  previousStatus: "ok" | "mismatch_dims" | "mismatch_model";
+  indexDimensions: number;
+  indexModel: string;
+}
 export interface RepoStatusReport {
   repoId: string;
   canonicalRoot: string;

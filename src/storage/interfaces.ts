@@ -70,6 +70,16 @@ export interface IMemoryStorageAdapter {
   getDataVersion(): number;
   /** Compares the configured embedding model with the stored vector index. */
   getEmbeddingIndexState(): EmbeddingIndexState;
+  /** Active memories that should have a vector, with the hash that proves the text is unchanged. */
+  listActiveForReindex(): Array<{ id: string; content: string; contentHash: string }>;
+  /**
+   * Replaces the whole vector index in one transaction: drops and recreates the vector table with
+   * the configured dimension, writes the supplied vectors, and updates `rex_meta`. Records changed
+   * since the vectors were computed stay `pending`. Throws, and changes nothing, on any failure.
+   */
+  rebuildEmbeddingIndex(
+    vectors: ReadonlyMap<string, { contentHash: string; vector: Float32Array }>
+  ): { reindexed: number; skipped: number };
 
   /** Executes synchronous storage work under one writer lock. */
   writeBatch(fn: () => undefined): void;

@@ -911,6 +911,65 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     return { ...this.embeddingIndex };
   }
 
+  public listActiveForReindex(): Array<{ id: string; content: string; contentHash: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, content, content_hash FROM memories
+         WHERE repo_id = ? AND ${LIVE} AND embedding_status != 'skipped'
+         ORDER BY created_at, id`
+      )
+      .all(this.repoId);
+    return rows.map((r) => ({ id: String(r.id), content: String(r.content), contentHash: String(r.content_hash) }));
+  }
+
+  public rebuildEmbeddingIndex(
+    vectors: ReadonlyMap<string, { contentHash: string; vector: Float32Array }>
+  ): { reindexed: number; skipped: number } {
+    for (const [id, { vector }] of vectors) {
+      if (vector.length !== this.embeddingDims) {
+        throw new Error(`Vector for ${id} has ${vector.length} dimensions, expected ${this.embeddingDims}.`);
+      }
+    }
+    let reindexed = 0;
+    let skipped = 0;
+    this.runInTransaction(() => {
+      if (this.sqliteVecEnabled) {
+        // DDL on a virtual table is transactional in SQLite, so a failure below restores the old table.
+        this.db.exec("DROP TABLE IF EXISTS memories_vec");
+        this.db.exec(buildVecTableDdl(this.embeddingDims));
+      }
+      // Stored vectors came from the previous model. Clear them everywhere, then refill below.
+      this.db.prepare("UPDATE memories SET embedding_blob = NULL WHERE repo_id = ? AND embedding_blob IS NOT NULL")
+        .run(this.repoId);
+      this.db.prepare("UPDATE memories SET embedding_status = 'pending' WHERE repo_id = ? AND status = 'active' AND embedding_status = 'ready'")
+        .run(this.repoId);
+
+      const update = this.db.prepare(
+        `UPDATE memories SET embedding_status = 'ready', embedding_blob = ?
+         WHERE repo_id = ? AND id = ? AND ${LIVE} AND content_hash = ? AND embedding_status = 'pending'`
+      );
+      const insertVec = this.sqliteVecEnabled
+        ? this.db.prepare("INSERT INTO memories_vec (memory_id, embedding) VALUES (?, ?)")
+        : null;
+      for (const [id, { contentHash, vector }] of vectors) {
+        const bytes = float32ToBytes(normalizeL2(vector));
+        if (Number(update.run(bytes, this.repoId, id, contentHash).changes) === 0) {
+          skipped++;
+          continue;
+        }
+        insertVec?.run(id, bytes);
+        reindexed++;
+      }
+
+      const upsert = this.db.prepare("INSERT OR REPLACE INTO rex_meta (key, value) VALUES (?, ?)");
+      upsert.run("embedding_model_id", this.embeddingModel);
+      upsert.run("embedding_dims", String(this.embeddingDims));
+      upsert.run("embedding_schema_version", String(EMBEDDING_SCHEMA_VERSION));
+    });
+    this.evaluateEmbeddingIndex();
+    return { reindexed, skipped };
+  }
+
   /** Vectors are read and written only while the configuration matches the stored index. */
   private vectorsUsable(): boolean {
     return this.embeddingIndex.status === "ok";
@@ -944,7 +1003,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
           `Embedding index mismatch (${status}) for repo '${this.repoId}': configured model '${this.embeddingModel}' ` +
           `(${this.embeddingDims} dims), index built with '${meta.model}' (${indexDimensions} dims). ` +
           "Vector search and vector writes are disabled; BM25 search keeps working. " +
-          "Restore the previous REX_EMBEDDING_MODEL and REX_EMBEDDING_DIMS to resume vector search."
+          "Restore the previous REX_EMBEDDING_MODEL and REX_EMBEDDING_DIMS, or run `rex-memory-mcp --reindex` to rebuild the index with the configured model."
         );
       }
     }

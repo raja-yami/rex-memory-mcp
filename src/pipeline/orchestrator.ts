@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { RexConfig } from "../config/env.js";
 import { logger } from "../core/logger.js";
 import { RepoResolver } from "../core/repo-resolver.js";
@@ -14,6 +16,7 @@ import type {
   MemoryTier,
   PruneResult,
   PruneStrategy,
+  ReindexResult,
   RepoStatusReport,
   ResolveConflictInput,
   ResolveConflictResult,
@@ -226,6 +229,47 @@ export class MemoryPipelineOrchestrator {
         dryRun: params.dryRun,
         backfillLimit: 30,
       });
+    });
+  }
+
+  /**
+   * Rebuilds the vector index of one existing repository with the configured embedding model.
+   * Embeddings are computed first, outside the database lock. The index is then swapped in one
+   * transaction, so a failure at any point leaves the previous index and all memories untouched.
+   * CLI only (`--reindex`); no MCP tool calls this.
+   */
+  public async reindexEmbeddings(projectPath?: string): Promise<ReindexResult> {
+    if (this.embeddingProvider.configuredMode === "bm25-only") {
+      throw new Error("Reindex needs an embedding model, but REX_EMBEDDING_MODE is bm25-only.");
+    }
+    const identity = this.repoResolver.resolve(projectPath);
+    this.lastTouchedIdentity = identity;
+    const dbPath = path.join(this.config.reposDir, identity.repoId, "memory.db");
+    if (!fs.existsSync(dbPath)) {
+      throw new Error(`No Rex database exists for '${identity.canonicalRoot}' (expected ${dbPath}).`);
+    }
+    const records = await this.storagePool.withAdapter(identity, (adapter) => adapter.listActiveForReindex());
+    // Loads and verifies the model, so a missing or broken model fails before the index is touched.
+    await this.embeddingProvider.warmupBlocking();
+    const vectors = new Map<string, { contentHash: string; vector: Float32Array }>();
+    for (const record of records) {
+      const vector = await this.embeddingProvider.tryEmbedNonBlocking(record.content);
+      if (!vector) throw new Error(`The embedding model returned no vector for memory ${record.id}.`);
+      vectors.set(record.id, { contentHash: record.contentHash, vector });
+    }
+    return this.storagePool.withAdapter(identity, (adapter) => {
+      const previousStatus = adapter.getEmbeddingIndexState().status;
+      const { reindexed, skipped } = adapter.rebuildEmbeddingIndex(vectors);
+      this.hotCache.invalidateRepo(identity.repoId);
+      const index = adapter.getEmbeddingIndexState();
+      return {
+        repoId: identity.repoId,
+        reindexed,
+        skipped,
+        previousStatus,
+        indexDimensions: index.indexDimensions,
+        indexModel: index.indexModel,
+      };
     });
   }
 
