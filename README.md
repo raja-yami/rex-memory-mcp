@@ -69,6 +69,10 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
   and procedural for conventions.
 - Keep each entry in technical English and under 180 tokens. Reuse the same
   topic_key when revising a decision. Skip duplicates, secrets and personal data.
+- Leave source_authority at its default (agent_inferred) unless the user stated
+  or approved the fact (user_explicit) or you confirmed it in code or tests
+  (verified_code). If memory_store fails with AUTHORITY_EXCEEDS_LIMIT, resend
+  the whole batch with source_authority at or below the limit named in the error.
 ```
 
 ## Storage and search
