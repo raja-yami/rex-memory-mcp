@@ -3,7 +3,7 @@ import path from "node:path";
 import type { RexConfig } from "../config/env.js";
 import { indexNotice } from "../core/index-notice.js";
 import { logger } from "../core/logger.js";
-import { assertAuthorityWithinLimit, capAuthority } from "../core/trust.js";
+import { assertAuthorityWithinLimit, assertMergeSourcesWithinLimit, capAuthority } from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
 import type { IEmbeddingProvider } from "../embeddings/interface.js";
@@ -201,6 +201,8 @@ export class MemoryPipelineOrchestrator {
       }
       const ids = [...params.losingIds, ...(params.winningId ? [params.winningId] : [])];
       const records = await this.storagePool.withAdapter(identity, (adapter) => adapter.getMemoriesByIds(ids));
+      // Refuse before anything is classified, embedded or written (task 1.15).
+      assertMergeSourcesWithinLimit(records, this.config.maxAuthority);
       const candidate = classifyMemoryEvent(ingestMemoryEntry({
         content: params.mergedContent,
         tier: params.mergedTier ?? "semantic",

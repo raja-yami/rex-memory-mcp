@@ -52,3 +52,26 @@ export function capAuthority(wanted: SourceAuthority, maxAuthority: SourceAuthor
   if (!maxAuthority) return wanted;
   return AUTHORITY_RANK[wanted] > AUTHORITY_RANK[maxAuthority] ? maxAuthority : wanted;
 }
+
+/**
+ * A merge creates a new entry, and that entry cannot carry more authority than `maxAuthority`.
+ * When a source memory was stored with a higher authority (before the limit was set), the merge
+ * is refused instead of silently replacing it with a weaker entry. `undefined` means no limit.
+ */
+export function assertMergeSourcesWithinLimit(
+  sources: readonly { id: string; sourceAuthority: SourceAuthority }[],
+  maxAuthority: SourceAuthority | undefined
+): void {
+  if (!maxAuthority) return;
+  const above = sources.filter((s) => AUTHORITY_RANK[s.sourceAuthority] > AUTHORITY_RANK[maxAuthority]);
+  const first = above[0];
+  if (!first) return;
+  const others = above.length > 1 ? ` ${above.length - 1} more memories in this merge are also above it.` : "";
+  throw new RexError(
+    "AUTHORITY_EXCEEDS_LIMIT",
+    `memory '${first.id}' has source_authority '${first.sourceAuthority}', which is above the limit '${maxAuthority}' ` +
+      `set by REX_MAX_AUTHORITY.${others} A merge creates a new entry that cannot carry that authority. ` +
+      `Nothing was merged. Use resolution 'keep_winner' or 'invalidate_all' instead, ` +
+      `or ask the operator to change REX_MAX_AUTHORITY.`
+  );
+}

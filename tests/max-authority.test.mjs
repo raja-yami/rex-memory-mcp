@@ -200,3 +200,58 @@ test("without a limit, or with the limit at user_explicit, a merge entry stays u
     assert.equal(row.source_authority, "user_explicit");
   }
 });
+
+// Task 1.15: a merge creates a new entry, which cannot carry an authority above REX_MAX_AUTHORITY.
+// Sources stored earlier with a higher authority make the merge fail instead of lowering them silently.
+async function seedVerified(project, data) {
+  return session({ REX_MEMORY_DIR: data }, async ({ call }) => {
+    const r = await call("memory_store", {
+      project_path: project,
+      entries: [
+        { ...fact("Retries use exponential backoff in the client"), source_authority: "verified_code" },
+        { ...fact("Retry delay doubles after each failed attempt"), source_authority: "verified_code" },
+      ],
+    });
+    return r.stored.map((s) => s.id);
+  }).then((s) => s.result);
+}
+test("a merge of memories above REX_MAX_AUTHORITY is rejected with a clear error and changes nothing", async (t) => {
+  const { project, data } = setup(t);
+  const ids = await seedVerified(project, data);
+  await session({ REX_MEMORY_DIR: data, REX_MAX_AUTHORITY: "agent_inferred" }, async ({ client, call }) => {
+    const { dbPath } = await call("memory_status", { project_path: project });
+    const before = snapshotAll(dbPath);
+    const result = await client.callTool({
+      name: "memory_resolve_conflict",
+      arguments: { project_path: project, resolution: "merge", losing_ids: ids, merged_content: "Retries use exponential backoff and the delay doubles each attempt" },
+    });
+    assert.equal(result.isError, true, JSON.stringify(result));
+    const body = JSON.parse(result.content[0].text);
+    assert.equal(body.code, "AUTHORITY_EXCEEDS_LIMIT");
+    assert.equal(body.tool, "memory_resolve_conflict");
+    assert.match(body.error, /^AUTHORITY_EXCEEDS_LIMIT: /);
+    assert.ok(body.error.includes(ids[0]), "names the memory above the limit");
+    assert.match(body.error, /'verified_code'/);
+    assert.match(body.error, /limit 'agent_inferred'/);
+    assert.match(body.error, /REX_MAX_AUTHORITY/);
+    assert.match(body.error, /Nothing was merged/);
+    assert.match(body.error, /keep_winner/);
+    assert.match(body.error, /invalidate_all/);
+    assert.deepEqual(snapshotAll(dbPath), before, "the database must be identical after the rejected merge");
+  });
+});
+test("keep_winner and a merge within the limit still work on memories stored with a higher authority", async (t) => {
+  const { project, data } = setup(t);
+  const [a, b] = await seedVerified(project, data);
+  await session({ REX_MEMORY_DIR: data, REX_MAX_AUTHORITY: "agent_inferred" }, async ({ call }) => {
+    const kept = await call("memory_resolve_conflict", { project_path: project, resolution: "keep_winner", winning_id: a, losing_ids: [b] });
+    assert.equal(kept.activeId, a);
+  });
+  // A limit at or above the sources lets the merge through.
+  const { project: p2, data: d2 } = setup(t);
+  const sources = await seedVerified(p2, d2);
+  await session({ REX_MEMORY_DIR: d2, REX_MAX_AUTHORITY: "verified_code" }, async ({ call }) => {
+    const merged = await call("memory_resolve_conflict", { project_path: p2, resolution: "merge", losing_ids: sources, merged_content: "Retries use exponential backoff and the delay doubles each attempt" });
+    assert.ok(merged.activeId);
+  });
+});
