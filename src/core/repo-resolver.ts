@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResolvedRepoIdentity } from "../types/memory.js";
 import { logger } from "./logger.js";
+import { RexError } from "./trust.js";
 
 /**
  * Resolves and normalizes project roots into deterministic, repository-specific `repo_id`s.
@@ -19,10 +20,20 @@ import { logger } from "./logger.js";
 export class RepoResolver {
   private mcpRootPaths: string[] = [];
   private readonly shareGitWorktrees: boolean;
+  /** Canonical allowed roots. Empty means no restriction (0.1.x behavior). */
+  private readonly allowedRoots: string[];
+  private readonly restricted: boolean;
   private readonly cache = new LRUCache<string, ResolvedRepoIdentity>({ max: 256, ttl: 60_000 });
 
-  constructor(options?: { shareGitWorktrees?: boolean }) {
+  constructor(options?: { shareGitWorktrees?: boolean; allowedRoots?: readonly string[] }) {
     this.shareGitWorktrees = options?.shareGitWorktrees ?? false;
+    this.allowedRoots = (options?.allowedRoots ?? [])
+      .map((root) => canonicalizeForContainment(root))
+      .filter((root): root is string => root !== null);
+    if (this.allowedRoots.length < (options?.allowedRoots?.length ?? 0)) {
+      logger.warn("Some REX_ALLOWED_ROOTS entries cannot be resolved and allow nothing.");
+    }
+    this.restricted = (options?.allowedRoots?.length ?? 0) > 0;
   }
 
   /**
@@ -62,6 +73,13 @@ export class RepoResolver {
       source = "process_cwd";
     }
 
+    // Early check on the path as given. A Git root is the path itself or one of its ancestors, so a
+    // path outside every allowed root can never end up with a Git root inside one. This also keeps
+    // Rex from reading `.git` files outside the allowed roots.
+    if (!this.isAllowed(basePath)) {
+      throw notAllowed(describeSource(source, basePath));
+    }
+
     const normalizedInput = normalizeCanonicalPath(basePath);
     const cacheKey = `${source}::${normalizedInput}`;
     const hit = this.cache.get(cacheKey);
@@ -70,6 +88,11 @@ export class RepoResolver {
     const gitInfo = detectGitRootAndRemote(basePath);
     const effectiveRootRaw = gitInfo?.gitRoot ?? path.resolve(basePath);
     const canonicalRoot = normalizeCanonicalPath(effectiveRootRaw);
+    // The root Rex keys the database on must be inside the allowed roots too (the repository may
+    // start above the allowed root).
+    if (!this.isAllowed(effectiveRootRaw)) {
+      throw notAllowed(describeSource(source, basePath), effectiveRootRaw);
+    }
 
     const rawFolderName = path.basename(effectiveRootRaw) || "workspace";
     const sharedRemote = this.shareGitWorktrees && gitInfo?.canonicalRemote;
@@ -99,6 +122,80 @@ export class RepoResolver {
     this.cache.set(cacheKey, identity);
     return identity;
   }
+
+  private isAllowed(candidate: string): boolean {
+    if (!this.restricted) return true;
+    const canonical = canonicalizeForContainment(candidate);
+    if (canonical === null) return false;
+    return this.allowedRoots.some((root) => isSameOrInside(canonical, root));
+  }
+}
+
+function describeSource(source: ResolvedRepoIdentity["resolutionSource"], basePath: string): string {
+  if (source === "explicit_arg") return `project_path '${basePath}'`;
+  if (source === "mcp_root") return `the workspace root '${basePath}' sent by the MCP client`;
+  return `the server working directory '${basePath}'`;
+}
+
+/**
+ * The message never lists the allowed roots. It names the path the caller sent. When the Git root is what
+ * failed, it also names that root, which is an ancestor of the path sent, so the operator can see why.
+ */
+function notAllowed(described: string, repositoryRoot?: string): RexError {
+  const what = repositoryRoot
+    ? `The Git repository root '${path.resolve(repositoryRoot)}' that contains ${described} is outside the roots allowed by REX_ALLOWED_ROOTS.`
+    : `${described} is outside the roots allowed by REX_ALLOWED_ROOTS.`;
+  return new RexError(
+    "PROJECT_PATH_NOT_ALLOWED",
+    `${what} Nothing was read or written. Send a project_path inside an allowed root, ` +
+      `or ask the operator to add this location to REX_ALLOWED_ROOTS.`
+  );
+}
+
+function isSameOrInside(candidate: string, root: string): boolean {
+  if (candidate === root) return true;
+  return candidate.startsWith(root.endsWith("/") ? root : root + "/");
+}
+
+/**
+ * Canonical form for the allow-list check. Same as `normalizeCanonicalPath`, except that a path that
+ * does not exist yet is resolved through its deepest existing ancestor. Otherwise
+ * `<allowed>/link/new-dir`, where `link` points outside, would pass as a lexical child.
+ * Returns `null` when a part of the path exists but cannot be resolved (for example a dangling
+ * symlink), so the check fails closed.
+ */
+function canonicalizeForContainment(inputPath: string): string | null {
+  let current = path.resolve(inputPath);
+  const rest: string[] = [];
+  for (;;) {
+    let exists = true;
+    try {
+      fs.lstatSync(current);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return null;
+      exists = false;
+    }
+    if (exists) {
+      try {
+        fs.realpathSync.native(current);
+      } catch (err) {
+        logger.debug(`Cannot resolve '${current}'; treating it as outside the allowed roots`, err);
+        return null;
+      }
+      break;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    rest.unshift(path.basename(current));
+    current = parent;
+  }
+  let canonical = normalizeCanonicalPath(current);
+  for (const segment of rest) {
+    const part = process.platform === "win32" ? segment.toLowerCase() : segment;
+    canonical = canonical.endsWith("/") ? canonical + part : canonical + "/" + part;
+  }
+  return canonical;
 }
 
 /**

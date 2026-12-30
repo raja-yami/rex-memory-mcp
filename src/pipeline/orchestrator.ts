@@ -3,6 +3,7 @@ import path from "node:path";
 import type { RexConfig } from "../config/env.js";
 import { indexNotice } from "../core/index-notice.js";
 import { logger } from "../core/logger.js";
+import { assertAuthorityWithinLimit, assertMergeSourcesWithinLimit, capAuthority } from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
 import type { IEmbeddingProvider } from "../embeddings/interface.js";
@@ -61,7 +62,10 @@ export class MemoryPipelineOrchestrator {
   ) {
     this.config = config;
     this.repoResolver =
-      deps?.repoResolver ?? new RepoResolver({ shareGitWorktrees: config.shareGitWorktrees });
+      deps?.repoResolver ?? new RepoResolver({
+        shareGitWorktrees: config.shareGitWorktrees,
+        allowedRoots: config.allowedRoots,
+      });
     this.hotCache = deps?.hotCache ?? new HotMemoryCache(config.hotCacheMaxItems);
 
     this.storagePool = deps?.storagePool ?? new SqliteStoragePool(config, (repoId) => {
@@ -94,6 +98,8 @@ export class MemoryPipelineOrchestrator {
     sessionId?: string;
     entries: MemoryInputEntry[];
   }): Promise<StoreBatchResult> {
+    // Refuse the whole batch before resolving, embedding or writing anything.
+    assertAuthorityWithinLimit(params.entries, this.config.maxAuthority);
     const identity = this.repoResolver.resolve(params.projectPath);
     this.lastTouchedIdentity = identity;
     const prepared: Array<{ classified: ClassifiedMemoryCandidate; vector: Float32Array | null }> = [];
@@ -195,13 +201,16 @@ export class MemoryPipelineOrchestrator {
       }
       const ids = [...params.losingIds, ...(params.winningId ? [params.winningId] : [])];
       const records = await this.storagePool.withAdapter(identity, (adapter) => adapter.getMemoriesByIds(ids));
+      // Refuse before anything is classified, embedded or written (task 1.15).
+      assertMergeSourcesWithinLimit(records, this.config.maxAuthority);
       const candidate = classifyMemoryEvent(ingestMemoryEntry({
         content: params.mergedContent,
         tier: params.mergedTier ?? "semantic",
         topicKey: params.mergedTopicKey ?? records.find((r) => r.topicKey)?.topicKey ?? undefined,
         filePaths: [...new Set(records.flatMap((r) => r.filePaths))],
         symbols: [...new Set(records.flatMap((r) => r.symbols))],
-        sourceAuthority: "user_explicit",
+        // A merge result is created by Rex, so REX_MAX_AUTHORITY caps it like any client-sent authority.
+        sourceAuthority: capAuthority("user_explicit", this.config.maxAuthority),
       }, identity));
       const vector = await this.embeddingProvider.tryEmbedNonBlocking(candidate.normalizedContent);
       merge = { id: generateMemoryId(), candidate, vector };
