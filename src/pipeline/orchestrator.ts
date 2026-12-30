@@ -254,7 +254,7 @@ export class MemoryPipelineOrchestrator {
     const vectors = new Map<string, { contentHash: string; vector: Float32Array }>();
     for (const record of records) {
       const vector = await this.embeddingProvider.tryEmbedNonBlocking(record.content);
-      if (!vector) throw new Error(`The embedding model returned no vector for memory ${record.id}.`);
+      if (!vector) throw new Error(`The embedding model returned no vector for memory ${record.id}. Check that REX_EMBEDDING_DIMS (${this.config.embeddingDims}) matches '${this.config.embeddingModel}'.`);
       vectors.set(record.id, { contentHash: record.contentHash, vector });
     }
     return this.storagePool.withAdapter(identity, (adapter) => {
