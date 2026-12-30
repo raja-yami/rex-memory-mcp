@@ -7,7 +7,8 @@ import { session, tempRoot } from "./helpers.mjs";
 // tests/readonly-inspection.test.mjs prove that it writes nothing.
 const EXPECTED = {
   memory_store: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  memory_retrieve: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  // memory_retrieve increments access_count and may create or migrate the database on first use, so it is not read-only.
+  memory_retrieve: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   memory_resolve_conflict: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   // dry_run: false writes, so the tool cannot be read-only. dry_run: true is described instead.
   memory_prune: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

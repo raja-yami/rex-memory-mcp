@@ -96,7 +96,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
         "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English. If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
       inputSchema: MemoryRetrieveToolSchema,
       annotations: {
-        readOnlyHint: true,
+        readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: true,
         openWorldHint: false,

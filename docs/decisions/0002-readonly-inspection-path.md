@@ -45,8 +45,9 @@ with `dry_run: true` goes through the same path. An inspection call can therefor
      the reader, so no data is at risk.
 6. Annotations (task 1.9). `memory_prune` keeps `readOnlyHint: false`, because `dry_run: false`
    writes. Its description says that `dry_run: true` does not write. `memory_status` keeps
-   `readOnlyHint: true`, which is now true. `memory_retrieve` is not changed in this PR even though
-   it increments `access_count`; see the open question in the PR report.
+   `readOnlyHint: true`, which is now true. `memory_retrieve` was first left unchanged even though
+   it increments `access_count`. The User then decided to set `readOnlyHint: false` for it, so every
+   annotation now matches tested behavior. `idempotentHint` for `memory_retrieve` stays `true`.
 
 ## Consequences
 
