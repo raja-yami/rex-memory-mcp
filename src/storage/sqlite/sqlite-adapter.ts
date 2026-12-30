@@ -21,6 +21,7 @@ import type {
   SourceAuthority,
 } from "../../types/memory.js";
 import type {
+  EmbeddingIndexState,
   IMemoryStorageAdapter,
   LexicalSearchHit,
   PersistMemoryInput,
@@ -31,7 +32,12 @@ import {
   buildVecTableDdl,
   CORE_SQLITE_DDL,
   CURRENT_SQLITE_SCHEMA_VERSION,
+  EMBEDDING_SCHEMA_VERSION,
+  LEGACY_EMBEDDING_DIMS,
+  LEGACY_EMBEDDING_MODEL,
   MEMORIES_FTS_DDL,
+  parseVecTableDimensions,
+  REX_META_DDL,
 } from "./schema.js";
 
 export interface SqliteAdapterOptions {
@@ -39,6 +45,8 @@ export interface SqliteAdapterOptions {
   canonicalRoot: string;
   dbPath: string;
   embeddingDims: number;
+  /** Configured embedding model ID. Defaults to the v0.1.x model when omitted. */
+  embeddingModel?: string;
   busyTimeoutMs: number;
   cacheSizeKib: number;
 }
@@ -50,6 +58,8 @@ const LIVE = "status = 'active' AND (expires_at IS NULL OR expires_at > strftime
 const LIVE_JOIN = "m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
 
 let nextGeneration = 0;
+// Embedding mismatches are logged once per process and database, not on every reconnect.
+const warnedMismatches = new Set<string>();
 
 export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   public readonly connectionGeneration = ++nextGeneration;
@@ -58,8 +68,14 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
   private readonly dbPath: string;
   private readonly embeddingDims: number;
+  private readonly embeddingModel: string;
   private readonly db: DatabaseSync;
   private sqliteVecEnabled = false;
+  private embeddingIndex: EmbeddingIndexState = {
+    status: "ok",
+    indexDimensions: LEGACY_EMBEDDING_DIMS,
+    indexModel: LEGACY_EMBEDDING_MODEL,
+  };
   private closed = false;
   private writing = false;
 
@@ -68,6 +84,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.canonicalRoot = options.canonicalRoot;
     this.dbPath = options.dbPath;
     this.embeddingDims = options.embeddingDims;
+    this.embeddingModel = options.embeddingModel ?? LEGACY_EMBEDDING_MODEL;
 
     fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
 
@@ -104,13 +121,20 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       PRAGMA cache_size = -${Math.max(2000, Math.floor(options.cacheSizeKib))};
     `);
 
+    // A database without a `memories` table is new. Every other database predates this open
+    // and, if it has no `rex_meta`, was built by v0.1.x with the legacy embedding configuration.
+    const preexisting = Boolean(
+      this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories'").get()
+    );
     // FTS creation belongs to the migration so a missing v2 index remains detectable.
     this.db.exec(CORE_SQLITE_DDL);
-    this.ensureSchemaMigrations();
+    this.ensureSchemaMigrations(preexisting);
 
     if (this.sqliteVecEnabled) {
-      this.db.exec(buildVecTableDdl(this.embeddingDims));
+      // Only creates the table when it is missing, using the dimension recorded in rex_meta.
+      this.db.exec(buildVecTableDdl(this.readEmbeddingMeta()?.dims ?? this.embeddingDims));
     }
+    this.evaluateEmbeddingIndex();
     this.ensureActiveHashIndex();
   }
 
@@ -235,7 +259,8 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
   public persistAtomic(input: PersistMemoryInput): MemoryRecord {
     const { id, candidate, vector, supersedeIds, conflictWithIds } = input;
-    const normalizedVec = vector ? normalizeL2(vector) : null;
+    // On an embedding mismatch the vector is dropped and the row stays pending.
+    const normalizedVec = vector && this.vectorsUsable() ? normalizeL2(vector) : null;
     const embeddingStatus: EmbeddingStatus = normalizedVec
       ? "ready"
       : candidate.requiresEmbedding
@@ -379,6 +404,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       includeHistory?: boolean;
     }
   ): VectorSearchHit[] {
+    if (!this.vectorsUsable()) return [];
     const normQuery = normalizeL2(queryVector);
     const limit = Math.max(1, Math.min(options.limit, 100));
 
@@ -617,6 +643,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   }
 
   public listPendingEmbeddings(limit: number): MemoryRecord[] {
+    if (!this.vectorsUsable()) return [];
     const safeLimit = Math.max(1, Math.min(limit, 100));
     const rows = this.db
       .prepare(
@@ -630,6 +657,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   }
 
   public updateEmbedding(memoryId: string, vector: Float32Array): boolean {
+    if (!this.vectorsUsable()) return false;
     const norm = normalizeL2(vector);
     const bytes = float32ToBytes(norm);
     return this.runInTransaction(() => {
@@ -869,7 +897,141 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.db.close();
   }
 
-  private ensureSchemaMigrations(): void {
+  private readEmbeddingMeta(): { model: string; dims: number } | null {
+    const rows = this.db
+      .prepare("SELECT key, value FROM rex_meta WHERE key IN ('embedding_model_id', 'embedding_dims')")
+      .all();
+    const values = new Map(rows.map((r) => [String(r.key), String(r.value)]));
+    const model = values.get("embedding_model_id");
+    const dims = Number.parseInt(values.get("embedding_dims") ?? "", 10);
+    return model && Number.isFinite(dims) ? { model, dims } : null;
+  }
+
+  public getEmbeddingIndexState(): EmbeddingIndexState {
+    return { ...this.embeddingIndex };
+  }
+
+  public listActiveForReindex(): Array<{ id: string; content: string; contentHash: string }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, content, content_hash FROM memories
+         WHERE repo_id = ? AND ${LIVE} AND embedding_status != 'skipped'
+         ORDER BY created_at, id`
+      )
+      .all(this.repoId);
+    return rows.map((r) => ({ id: String(r.id), content: String(r.content), contentHash: String(r.content_hash) }));
+  }
+
+  public rebuildEmbeddingIndex(
+    vectors: ReadonlyMap<string, { contentHash: string; vector: Float32Array }>
+  ): { reindexed: number; skipped: number } {
+    for (const [id, { vector }] of vectors) {
+      if (vector.length !== this.embeddingDims) {
+        throw new Error(`Vector for ${id} has ${vector.length} dimensions, expected ${this.embeddingDims}.`);
+      }
+    }
+    let reindexed = 0;
+    let skipped = 0;
+    this.runInTransaction(() => {
+      if (this.sqliteVecEnabled) {
+        // DDL on a virtual table is transactional in SQLite, so a failure below restores the old table.
+        this.db.exec("DROP TABLE IF EXISTS memories_vec");
+        this.db.exec(buildVecTableDdl(this.embeddingDims));
+      }
+      // Stored vectors came from the previous model. Clear them everywhere, then refill below.
+      this.db.prepare("UPDATE memories SET embedding_blob = NULL WHERE repo_id = ? AND embedding_blob IS NOT NULL")
+        .run(this.repoId);
+      this.db.prepare("UPDATE memories SET embedding_status = 'pending' WHERE repo_id = ? AND status = 'active' AND embedding_status = 'ready'")
+        .run(this.repoId);
+
+      const update = this.db.prepare(
+        `UPDATE memories SET embedding_status = 'ready', embedding_blob = ?
+         WHERE repo_id = ? AND id = ? AND ${LIVE} AND content_hash = ? AND embedding_status = 'pending'`
+      );
+      const insertVec = this.sqliteVecEnabled
+        ? this.db.prepare("INSERT INTO memories_vec (memory_id, embedding) VALUES (?, ?)")
+        : null;
+      for (const [id, { contentHash, vector }] of vectors) {
+        const bytes = float32ToBytes(normalizeL2(vector));
+        if (Number(update.run(bytes, this.repoId, id, contentHash).changes) === 0) {
+          skipped++;
+          continue;
+        }
+        insertVec?.run(id, bytes);
+        reindexed++;
+      }
+
+      const upsert = this.db.prepare("INSERT OR REPLACE INTO rex_meta (key, value) VALUES (?, ?)");
+      upsert.run("embedding_model_id", this.embeddingModel);
+      upsert.run("embedding_dims", String(this.embeddingDims));
+      upsert.run("embedding_schema_version", String(EMBEDDING_SCHEMA_VERSION));
+    });
+    this.evaluateEmbeddingIndex();
+    return { reindexed, skipped };
+  }
+
+  /** Vectors are read and written only while the configuration matches the stored index. */
+  private vectorsUsable(): boolean {
+    return this.embeddingIndex.status === "ok";
+  }
+
+  /**
+   * Compares the configuration with `rex_meta` and with the real `memories_vec` definition.
+   * A mismatch never changes stored data: it only turns vector search and vector writes off.
+   */
+  private evaluateEmbeddingIndex(): void {
+    const meta = this.readEmbeddingMeta() ?? { model: LEGACY_EMBEDDING_MODEL, dims: LEGACY_EMBEDDING_DIMS };
+    const vecSql = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'")
+      .get()?.sql;
+    const tableDims = parseVecTableDimensions(vecSql === undefined ? null : String(vecSql));
+    const indexDimensions = tableDims ?? meta.dims;
+
+    let status: EmbeddingIndexState["status"] = "ok";
+    if (indexDimensions !== meta.dims || indexDimensions !== this.embeddingDims) {
+      status = "mismatch_dims";
+    } else if (meta.model !== this.embeddingModel) {
+      status = "mismatch_model";
+    }
+    this.embeddingIndex = { status, indexDimensions, indexModel: meta.model };
+
+    if (status !== "ok") {
+      const key = `${this.dbPath}|${status}|${this.embeddingModel}|${this.embeddingDims}`;
+      if (!warnedMismatches.has(key)) {
+        warnedMismatches.add(key);
+        logger.warn(
+          `Embedding index mismatch (${status}) for repo '${this.repoId}': configured model '${this.embeddingModel}' ` +
+          `(${this.embeddingDims} dims), index built with '${meta.model}' (${indexDimensions} dims). ` +
+          "Vector search and vector writes are disabled; BM25 search keeps working. " +
+          "Restore the previous REX_EMBEDDING_MODEL and REX_EMBEDDING_DIMS, or run `rex-memory-mcp --reindex` to rebuild the index with the configured model."
+        );
+      }
+    }
+  }
+
+  /**
+   * Records which model and dimension built the vector index. Runs inside the 2 -> 3 migration
+   * transaction and never overwrites an existing value, so repeating it is harmless.
+   * - New database: the current configuration.
+   * - v0.1.x database: the legacy model, and the dimension of the existing vector table
+   *   (the legacy dimension when there is none).
+   */
+  private initEmbeddingMeta(preexisting: boolean): void {
+    this.db.exec(REX_META_DDL);
+    const vecSql = this.db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'")
+      .get()?.sql;
+    const model = preexisting ? LEGACY_EMBEDDING_MODEL : this.embeddingModel;
+    const dims = preexisting
+      ? parseVecTableDimensions(vecSql === undefined ? null : String(vecSql)) ?? LEGACY_EMBEDDING_DIMS
+      : this.embeddingDims;
+    const insert = this.db.prepare("INSERT OR IGNORE INTO rex_meta (key, value) VALUES (?, ?)");
+    insert.run("embedding_model_id", model);
+    insert.run("embedding_dims", String(dims));
+    insert.run("embedding_schema_version", String(EMBEDDING_SCHEMA_VERSION));
+  }
+
+  private ensureSchemaMigrations(preexisting: boolean): void {
     const versionRow = this.db.prepare("PRAGMA user_version").get();
     const currentVersion = Number(versionRow?.user_version ?? 0);
 
@@ -927,6 +1089,10 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
             `Rebuilt memories_fts (schema v${CURRENT_SQLITE_SCHEMA_VERSION}) for '${this.repoId}' (${totalMemories} records).`
           );
         }
+      }
+
+      if (currentVersion < 3) {
+        this.initEmbeddingMeta(preexisting);
       }
 
       if (currentVersion < CURRENT_SQLITE_SCHEMA_VERSION) {

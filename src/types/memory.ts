@@ -205,6 +205,17 @@ export interface PruneResult {
   consolidationCandidates: ConsolidationCandidateCluster[];
 }
 
+/** Outcome of `--reindex`: the vector index was rebuilt with the configured model. */
+export interface ReindexResult {
+  repoId: string;
+  /** Memories whose vector was written to the new index. */
+  reindexed: number;
+  /** Memories changed during the run. They stay pending and are embedded by normal backfill. */
+  skipped: number;
+  previousStatus: "ok" | "mismatch_dims" | "mismatch_model";
+  indexDimensions: number;
+  indexModel: string;
+}
 export interface RepoStatusReport {
   repoId: string;
   canonicalRoot: string;
@@ -229,5 +240,11 @@ export interface RepoStatusReport {
     dimensions: number;
     runtimeState: "unloaded" | "loading" | "ready" | "disabled" | "error";
     loadedInRam: boolean;
+    /** `ok`, or a mismatch between the configured model and the stored vector index. */
+    indexStatus: "ok" | "mismatch_dims" | "mismatch_model";
+    /** Dimension of the vector table actually in the database. `dimensions` is the configured value. */
+    indexDimensions: number;
+    /** Model recorded in the database when the vector index was built. `modelId` is the configured value. */
+    indexModel: string;
   };
 }

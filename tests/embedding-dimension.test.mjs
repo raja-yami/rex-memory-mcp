@@ -32,7 +32,7 @@ function parseToolJson(toolResult) {
   return JSON.parse(textBlock.text);
 }
 
-test("memory_status dimensions match the actual vector index, or status flags a mismatch", async (t) => {
+test("memory_status reports the actual vector index dimensions and flags a configuration mismatch", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rex-dims-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const projectPath = path.join(root, "RepoDims");
@@ -58,11 +58,18 @@ test("memory_status dimensions match the actual vector index, or status flags a 
   const match = /embedding\s+float\[(\d+)\]/i.exec(ddl);
   assert.ok(match, `setup: cannot parse embedding dimension from DDL: ${ddl}`);
   const actual = Number(match[1]);
-  const reported = second.embeddingEngine.dimensions;
+  const configured = second.embeddingEngine.dimensions;
+  const engine = second.embeddingEngine;
 
-  const flagsMismatch = /mismatch/i.test(JSON.stringify(second));
-  assert.ok(
-    reported === actual || flagsMismatch,
-    `memory_status reported dimensions=${reported} but the vector index is float[${actual}], and status does not flag a mismatch`,
+  assert.equal(configured, 768, "setup: second session is configured for 768");
+  assert.equal(
+    engine.indexDimensions,
+    actual,
+    `memory_status reported indexDimensions=${engine.indexDimensions} but the vector index is float[${actual}]`,
+  );
+  assert.equal(
+    engine.indexStatus,
+    "mismatch_dims",
+    `configured dimensions=${configured} differ from the index float[${actual}], but indexStatus=${engine.indexStatus}`,
   );
 });

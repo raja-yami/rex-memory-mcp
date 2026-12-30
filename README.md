@@ -75,9 +75,9 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
 
 Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`. Rex assumes one trusted local client. See [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md) for what `project_path` and `source_authority` do and do not protect.
 
-Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and sets `PRAGMA user_version = 2`.
+Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and moves it to the current schema version (`PRAGMA user_version = 3`).
 
-A missing `memories_fts` table is rebuilt even on schema v2. On first open, the active-hash index migration archives expired entries and older duplicates, preferring higher authority.
+A missing `memories_fts` table is rebuilt on open, whatever schema version the database records. On first open, the active-hash index migration archives expired entries and older duplicates, preferring higher authority.
 
 **Upgrading to 0.1.1.** Remote paths retain case and non-default ports. Shared clones and linked worktrees use the origin name instead of the local folder name. On macOS and Linux, local paths retain case. These changes can select a different `repo_id` for existing projects. Check `memory_status` before storing new memories. Existing database directories are not moved or merged automatically.
 
@@ -89,7 +89,7 @@ A missing `memories_fts` table is rebuilt even on schema v2. On first open, the 
 | `memory_retrieve` | Hybrid search with BM25, file/symbol links and available vectors. `max_tokens` (100–8,000, default `1200`) limits the estimated size of the complete JSON text response, including metadata. File and symbol lists may be shortened and items omitted. Actual model token counts can differ. |
 | `memory_resolve_conflict` | Reconcile ambiguous conflicts or merge/invalidate outdated plans in one audited transaction. |
 | `memory_prune` | Apply TTL expiration, deduplication and optional aggressive episodic decay atomically. Pending vectors are backfilled separately when ONNX is ready and `dry_run` is false. `prepare_consolidation` also lists clusters. |
-| `memory_status` | Inspect `repo_id`, SQLite statistics, the `sqliteVecEnabled` flag, active counts by tier, process-wide query cache hit rate and embedding state. This does not run an index integrity check. |
+| `memory_status` | Inspect `repo_id`, SQLite statistics, the `sqliteVecEnabled` flag, active counts by tier, process-wide query cache hit rate and embedding state. `embeddingEngine.modelId` and `dimensions` show the configuration. `indexModel`, `indexDimensions` and `indexStatus` (`ok`, `mismatch_dims`, `mismatch_model`) show the vector index stored in the database. This does not run an index integrity check. |
 | `memory://current/overview` | Compact JSON snapshot of active procedural rules, semantic architecture facts, and current working focus. |
 | `memory://current/conflicts` | Up to 25 active memories flagged with unresolved conflicts, most recently updated first. |
 
@@ -101,8 +101,8 @@ A missing `memories_fts` table is rebuilt even on schema v2. On first open, the 
 | :--- | :--- | :--- |
 | `REX_MEMORY_DIR` | Windows: `%LOCALAPPDATA%\rex-memory` (fallback `~\AppData\Local\rex-memory`)<br>macOS: `~/Library/Application Support/rex-memory`<br>Linux and other platforms: `$XDG_DATA_HOME/rex-memory` (fallback `~/.local/share/rex-memory`) | Root directory for per-repo databases and shared ONNX cache. |
 | `REX_EMBEDDING_MODE` | `onnx` | `onnx` (lazy q8 ONNX + BM25 fallback) or `bm25-only`. |
-| `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model. Set it before the first use of a database. Do not change it on an existing database (see the warning below). |
-| `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. Do not change it on an existing database (see the warning below). |
+| `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model. Set it before the first use of a database. Changing it on an existing database disables vector search until you run `--reindex` (see below). |
+| `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. Changing it on an existing database disables vector search until you run `--reindex` (see below). |
 | `REX_EMBEDDING_IDLE_MS` | `300000` | Idle delay in ms after the last inference finishes before releasing the ONNX pipeline. |
 | `REX_MAX_ACTIVE_REPOS` | `3` | Maximum open repository databases per process. |
 | `REX_HOT_CACHE_MAX_ITEMS` | `250` | Maximum entries in the process-wide query LRU cache. |
@@ -112,7 +112,17 @@ A missing `memories_fts` table is rebuilt even on schema v2. On first open, the 
 | `REX_SHARE_WORKTREES` | `false` | Set `true` to share one `repo_id` across clones/worktrees with identical git origin. |
 | `REX_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, or `silent` (always emitted to `stderr`). |
 
-> **Warning: do not change `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` on an existing database.** The vector table is created once with the dimension that was configured at that time, and Rex does not detect or repair a later mismatch. `memory_status` can then report the new dimension while the index still uses the old one. Keep both values unchanged until a release that tracks the model in the database (planned for 0.2.0) is available. To use a different model now, point `REX_MEMORY_DIR` at a new, empty directory.
+> **Changing the embedding model or dimensions.** Rex records which model and dimension built the vector index of each database. If `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` no longer match, Rex keeps serving BM25 keyword and graph search, stops writing vectors (new memories stay `pending`), deletes nothing, and logs one warning per database. `memory_status` then reports `embeddingEngine.indexStatus` as `mismatch_dims` or `mismatch_model`. Either restore the previous values or rebuild the index with `--reindex` (below). If you used a non-default model on a 0.1.x database, expect this state right after upgrading until you run `--reindex` once (see "Upgrading from 0.1.x" below). The warning goes to `stderr`, which some editor clients do not show, so check `memory_status` if search quality drops.
+
+### Rebuilding the vector index (`--reindex`)
+
+```bash
+node dist/index.js --reindex --project /path/to/repo
+```
+
+`--reindex` re-embeds the active memories of one repository with the model set in `REX_EMBEDDING_MODEL` and `REX_EMBEDDING_DIMS`, replaces the vector table, and updates the recorded model. Without `--project` it uses the current directory. It needs `REX_EMBEDDING_MODE=onnx` and downloads the model if it is not cached, so it refuses to run in `bm25-only` mode and when no database exists for the project. Memory text, history, and links are not changed. Only active memories get a new vector. Replaced and expired memories keep their text but lose their stored vector, so after a rebuild they are found by keyword (BM25) search only, not by meaning. The new index is built in memory first and swapped in one transaction, so a failure leaves the old index in place. Run it once per repository. It is a command-line option only. No MCP tool can start it. Afterwards `embeddingEngine.indexStatus` is `ok`.
+
+**Upgrading from 0.1.x.** The first time a 0.1.x database is opened, Rex migrates it from schema version 2 to 3. The migration only adds a `rex_meta` table. It records `Xenova/all-MiniLM-L6-v2` as the model and the dimension of the existing vector table. If you had used another model on a 0.1.x database, run `--reindex` once so the record is correct.
 
 ## Development & Testing
 

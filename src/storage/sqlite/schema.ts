@@ -6,9 +6,30 @@
  * - `entities` & `memory_entities`: Lightweight 1-hop code/file/topic knowledge graph
  * - `memory_edges`: Directed memory-to-memory relationships (SUPERSEDES, CONFLICTS_WITH, etc.)
  * - `memory_audit_log`: Immutable audit trail of plan changes and conflict resolutions
+ * - `rex_meta`: Records which embedding model and dimension built the vector index (schema v3)
  */
 
-export const CURRENT_SQLITE_SCHEMA_VERSION = 2;
+export const CURRENT_SQLITE_SCHEMA_VERSION = 3;
+/** Version of the embedding identity layout stored in `rex_meta` (`embedding_schema_version`). */
+export const EMBEDDING_SCHEMA_VERSION = 1;
+/**
+ * Embedding configuration assumed for every v0.1.x database, which has no `rex_meta`.
+ * Matches the defaults in `src/config/env.ts`.
+ */
+export const LEGACY_EMBEDDING_MODEL = "Xenova/all-MiniLM-L6-v2";
+export const LEGACY_EMBEDDING_DIMS = 384;
+/** Key/value metadata. Created by the 2 -> 3 migration, so it is not part of `CORE_SQLITE_DDL`. */
+export const REX_META_DDL = `
+CREATE TABLE IF NOT EXISTS rex_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+`;
+/** Reads N from a `memories_vec` definition containing `embedding float[N]`. */
+export function parseVecTableDimensions(sql: string | null | undefined): number | null {
+  const match = /embedding\s+float\[(\d+)\]/i.exec(sql ?? "");
+  return match ? Number(match[1]) : null;
+}
 
 export const MEMORIES_FTS_DDL = `
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(

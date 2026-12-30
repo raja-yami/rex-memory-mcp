@@ -6,10 +6,22 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- `rex_meta` table recording the embedding model, dimension, and embedding schema version of each database. `memory_status` now reports the stored index in `embeddingEngine.indexStatus` (`ok`, `mismatch_dims`, `mismatch_model`), `indexDimensions`, and `indexModel`. `dimensions` and `modelId` still show the configuration.
+- `rex-memory-mcp --reindex [--project <path>]` rebuilds the vector index of one repository with the configured model. It is command-line only, refuses `bm25-only` mode, and swaps the index in one transaction.
+- Tests for index mismatch, reindex, and migration from v0.1.1 databases, with SQL-dump fixtures in `tests/fixtures/` and the script that regenerates them.
 - `docs/TRUST-MODEL.md`: trust assumptions for `project_path`, `source_authority`, and per-repository isolation.
-- README warning against changing `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` on an existing database.
 - `.verdictgate.json` with `typecheck`, `build`, and `test` gates.
-- `tests/pending/embedding-dimension.test.mjs` and `npm run test:pending`. The test reproduces a known bug (`memory_status` reports the configured dimension while the vector index keeps the old one) and fails until the bug is fixed. It is not part of `npm test`.
+
+### Changed
+
+- Database schema version is now 3. Opening a 0.1.x database migrates it in one transaction and only adds `rex_meta`. The migration records `Xenova/all-MiniLM-L6-v2` and the dimension of the existing vector table.
+- If the configured model or dimension differs from the stored index, Rex logs one warning per database, answers with BM25 and graph search only, and stores new memories as `pending` without writing vectors. Before, a changed `REX_EMBEDDING_DIMS` made `memory_status` report the new value while the index kept the old one.
+- `tests/embedding-dimension.test.mjs` runs in `npm test`. It reproduces the changed-dimension bug and checks `indexDimensions` and `indexStatus`.
+- Three existing assertions on `user_version` changed from 2 to 3 (`tests/storage-integrity.test.mjs`, `tests/bm25-tokenization.test.mjs`).
+
+### Upgrade notes
+
+- If you used a model other than the default on a 0.1.x database, run `--reindex` once so the recorded model is correct.
 
 ## [0.1.1] - 2026-12-28
 
