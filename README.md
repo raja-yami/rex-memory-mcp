@@ -75,9 +75,9 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
 
 Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`. Rex assumes one trusted local client. See [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md) for what `project_path` and `source_authority` do and do not protect.
 
-Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and sets `PRAGMA user_version = 2`.
+Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and moves it to the current schema version (`PRAGMA user_version = 3`).
 
-A missing `memories_fts` table is rebuilt even on schema v2. On first open, the active-hash index migration archives expired entries and older duplicates, preferring higher authority.
+A missing `memories_fts` table is rebuilt on open, whatever schema version the database records. On first open, the active-hash index migration archives expired entries and older duplicates, preferring higher authority.
 
 **Upgrading to 0.1.1.** Remote paths retain case and non-default ports. Shared clones and linked worktrees use the origin name instead of the local folder name. On macOS and Linux, local paths retain case. These changes can select a different `repo_id` for existing projects. Check `memory_status` before storing new memories. Existing database directories are not moved or merged automatically.
 
