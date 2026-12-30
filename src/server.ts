@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { logger } from "./core/logger.js";
+import { RexError } from "./core/trust.js";
 import type { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
 import {
   MemoryPruneToolSchema,
@@ -312,13 +313,14 @@ function formatJsonToolResponse(payload: unknown) {
 
 function formatErrorToolResponse(toolName: string, err: unknown) {
   const message = err instanceof Error ? err.message : String(err);
+  const code = err instanceof RexError ? err.code : undefined;
   logger.error(`Tool '${toolName}' failed`, err);
   return {
     isError: true,
     content: [
       {
         type: "text" as const,
-        text: JSON.stringify({ error: message, tool: toolName }),
+        text: JSON.stringify(code ? { error: message, tool: toolName, code } : { error: message, tool: toolName }),
       },
     ],
   };

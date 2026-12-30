@@ -61,7 +61,10 @@ export class MemoryPipelineOrchestrator {
   ) {
     this.config = config;
     this.repoResolver =
-      deps?.repoResolver ?? new RepoResolver({ shareGitWorktrees: config.shareGitWorktrees });
+      deps?.repoResolver ?? new RepoResolver({
+        shareGitWorktrees: config.shareGitWorktrees,
+        allowedRoots: config.allowedRoots,
+      });
     this.hotCache = deps?.hotCache ?? new HotMemoryCache(config.hotCacheMaxItems);
 
     this.storagePool = deps?.storagePool ?? new SqliteStoragePool(config, (repoId) => {

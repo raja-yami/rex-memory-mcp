@@ -30,6 +30,8 @@ export interface RexConfig {
   autoPruneWriteInterval: number;
   /** Share a single repo_id across git worktrees/clones with the same remote origin URL. */
   shareGitWorktrees: boolean;
+  /** Absolute roots that `project_path` must be inside of (`REX_ALLOWED_ROOTS`). Empty means no restriction. */
+  allowedRoots: string[];
 }
 
 function resolveDefaultDataDir(): string {
@@ -58,6 +60,28 @@ function parsePositiveInt(raw: string | undefined, fallback: number, min = 1): n
   return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
+/**
+ * Parses `REX_ALLOWED_ROOTS`: absolute paths separated by `path.delimiter` (`;` on Windows, `:` elsewhere).
+ * Unset or empty means the restriction is off. A relative entry stops the server at start instead of
+ * being read against whatever the working directory happens to be.
+ */
+export function parseAllowedRoots(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const roots: string[] = [];
+  for (const part of raw.split(path.delimiter)) {
+    const entry = part.trim();
+    if (!entry) continue;
+    if (!path.isAbsolute(entry)) {
+      throw new Error(
+        `Invalid REX_ALLOWED_ROOTS entry '${entry}': it is not an absolute path. ` +
+          `List absolute paths separated by '${path.delimiter}', or unset REX_ALLOWED_ROOTS to turn the restriction off.`
+      );
+    }
+    roots.push(entry);
+  }
+  return roots;
+}
+
 export function loadConfig(): RexConfig {
   const dataDir = resolveDefaultDataDir();
   const modeRaw = process.env.REX_EMBEDDING_MODE?.trim().toLowerCase();
@@ -77,5 +101,6 @@ export function loadConfig(): RexConfig {
     sqliteCacheSizeKib: parsePositiveInt(process.env.REX_SQLITE_CACHE_KIB, 16_000, 2_000),
     autoPruneWriteInterval: parsePositiveInt(process.env.REX_AUTO_PRUNE_INTERVAL, 25, 5),
     shareGitWorktrees: process.env.REX_SHARE_WORKTREES?.trim().toLowerCase() === "true",
+    allowedRoots: parseAllowedRoots(process.env.REX_ALLOWED_ROOTS),
   };
 }
