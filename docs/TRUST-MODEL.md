@@ -38,7 +38,7 @@ Off by default. When set, Rex only accepts a project whose root is the same as, 
 - Format: absolute paths separated by the platform delimiter (`;` on Windows, `:` on Linux and macOS). A relative entry stops the server at start. Unset or empty turns the option off.
 - The check runs inside the resolver on every path that selects a project, whatever its source: `project_path`, the first MCP workspace root, the server working directory, the two `memory://` resources, and `--reindex --project`. It runs twice: on the path as given (before Rex reads any `.git` file), and on the Git root Rex would use. If the Git repository starts above an allowed root, the call is rejected.
 - Paths are compared in the canonical form Rex already uses: real path, `..` resolved, lowercase on Windows only. A path that does not exist yet is resolved through its closest existing parent, so `<root>/link/new` with `link` pointing outside is rejected. A symlink that cannot be resolved is treated as outside.
-- A rejected call fails with `PROJECT_PATH_NOT_ALLOWED` before anything is read from the project or written. The message repeats only the path the client sent. It does not list the allowed roots or the repository root.
+- A rejected call fails with `PROJECT_PATH_NOT_ALLOWED` before anything is read from the project or written. The message repeats the path the client sent. When the Git root of that path is what fails, it also names that root, which is an ancestor of the path already sent. It never lists the allowed roots. Memories are stored per repository, so the repository root is the unit of access: an operator who lists only a subfolder of a monorepo gets a rejection on every call, and the message says which Git root failed.
 
 What it does not do: it does not authenticate the client, and it does not protect a path inside an allowed root from another client that is also allowed to use it. Roots are read when the server starts. Changing the variable needs a restart.
 
@@ -66,7 +66,7 @@ Off by default. Set it to `user_explicit`, `verified_code`, or `agent_inferred` 
 Limits that remain:
 
 - The client still chooses the authority. The option only caps the highest level it can claim. A client can send the cap value on every entry. This is why neither option makes Rex safe for clients that do not trust each other.
-- `memory_resolve_conflict` takes no authority from the client. A `resolution: "merge"` entry is created by Rex as `user_explicit`, capped at `REX_MAX_AUTHORITY` (task 1.14). Without the limit it stays `user_explicit`, as in 0.1.x. The caller still chooses the merged content, so a merge can replace the text of a lower-authority memory with the caller's own text.
+- `memory_resolve_conflict` takes no authority from the client. A `resolution: "merge"` entry is created by Rex as `user_explicit`, capped at `REX_MAX_AUTHORITY` (task 1.14). Without the limit it stays `user_explicit`, as in 0.1.x. A merge of memories stored above the limit (for example before the limit was set) is rejected with `AUTHORITY_EXCEEDS_LIMIT` and changes nothing (task 1.15), because the new entry cannot carry their authority. `keep_winner` and `invalidate_all` are still allowed. The caller still chooses the merged content, so a merge can replace the text of a lower-authority memory with the caller's own text.
 - Entries stored before the option was set keep the authority they have.
 
 ### The two options do not make Rex safe for untrusted clients
