@@ -59,9 +59,13 @@ This is separation of data, not access control:
 - Memory content is stored and returned as text. Rex does not scan it for secrets. Do not store credentials or personal data in memories.
 - Retrieved memories enter the agent's context. Stored text can contain instructions, so treat it as untrusted data when an agent reads it.
 
-## Known read-path behavior (v0.1.1)
+## Read-path behavior and tool annotations
 
-`memory_status` is annotated read-only but opens the repository database through the same initialization path as the other tools. On a new repository this creates the database file. The v0.1.1 audit tracks this as a finding. It is planned for Phase 1 (tasks 1.7 to 1.9).
+In v0.1.1, `memory_status` was annotated read-only but opened the database through the normal initialization path. On a new repository that created the database file, and on an old one it migrated the schema.
+
+From the Phase 1B changes on, `memory_status` and `memory_prune` with `dry_run: true` open the database through a read-only connection (`docs/decisions/0002-readonly-inspection-path.md`). They create no directory or file, run no migration, and do not load `sqlite-vec`. A repository without a database is reported as `not_initialized`, and a database still at schema version 2 is reported with `migrationPending: true`. When a live writer holds the database in WAL mode, the reader only updates the shared-memory `-shm` file that every WAL reader uses. `memory.db` and the `-wal` file are not changed. When no other process has the database open, it is opened `immutable`, which creates no side file at all. A writer that starts in the instant between that check and the end of the read can make that one answer stale or inconsistent. Nothing is written by the reader in either case.
+
+Annotations a client sees: `memory_status` is read-only and idempotent. `memory_prune` is not read-only, because `dry_run: false` archives memories. `memory_retrieve` is annotated read-only but increments `access_count` on returned memories and creates or migrates the database on first use, so an annotation-based trust decision about it is not fully accurate. This is tracked as an open question. No tool is annotated destructive: memories are archived, superseded or invalidated, never deleted, and the audit log is kept.
 
 ## Embedding index maintenance is command-line only
 

@@ -93,6 +93,8 @@ A missing `memories_fts` table is rebuilt on open, whatever schema version the d
 | `memory://current/overview` | Compact JSON snapshot of active procedural rules, semantic architecture facts, and current working focus. |
 | `memory://current/conflicts` | Up to 25 active memories flagged with unresolved conflicts, most recently updated first. |
 
+**Tool annotations.** Clients may use the MCP annotations to decide whether to ask before running a tool. `memory_status` is `readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`. It opens the database read-only, so it creates, migrates and writes nothing; tests compare every file in the repository directory before and after. `memory_prune` is `readOnlyHint: false` because `dry_run: false` archives memories. With `dry_run: true` it uses the same read-only path and writes nothing. `memory_retrieve` is annotated `readOnlyHint: true`, but it increments `access_count` on the memories it returns and may create or migrate the database on first use. `memory_store` and `memory_resolve_conflict` write. None of the tools is annotated `destructiveHint: true`: archived, superseded and invalidated memories keep their text and audit history.
+
 ---
 
 ## Environment Variables
