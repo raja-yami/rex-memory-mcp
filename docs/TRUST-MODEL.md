@@ -63,6 +63,10 @@ This is separation of data, not access control:
 
 `memory_status` is annotated read-only but opens the repository database through the same initialization path as the other tools. On a new repository this creates the database file. The v0.1.1 audit tracks this as a finding. It is planned for Phase 1 (tasks 1.7 to 1.9).
 
+## Embedding index maintenance is command-line only
+
+`rex-memory-mcp --reindex` rebuilds a repository's vector index and may download the embedding model. It is not an MCP tool, so a connected client cannot start it. The person who runs the server decides when to rebuild. An embedding model mismatch (see `embeddingEngine.indexStatus` in `memory_status`) only turns vector search off. It does not delete or change stored memories.
+
 ## Recommendations until the planned options exist
 
 - Use Rex with clients and agents you already trust with your files.
