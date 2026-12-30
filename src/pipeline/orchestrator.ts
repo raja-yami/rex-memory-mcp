@@ -3,6 +3,7 @@ import path from "node:path";
 import type { RexConfig } from "../config/env.js";
 import { indexNotice } from "../core/index-notice.js";
 import { logger } from "../core/logger.js";
+import { assertAuthorityWithinLimit } from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
 import type { IEmbeddingProvider } from "../embeddings/interface.js";
@@ -97,6 +98,8 @@ export class MemoryPipelineOrchestrator {
     sessionId?: string;
     entries: MemoryInputEntry[];
   }): Promise<StoreBatchResult> {
+    // Refuse the whole batch before resolving, embedding or writing anything.
+    assertAuthorityWithinLimit(params.entries, this.config.maxAuthority);
     const identity = this.repoResolver.resolve(params.projectPath);
     this.lastTouchedIdentity = identity;
     const prepared: Array<{ classified: ClassifiedMemoryCandidate; vector: Float32Array | null }> = [];

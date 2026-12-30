@@ -1,5 +1,7 @@
 import os from "node:os";
 import path from "node:path";
+import { AUTHORITY_LEVELS } from "../core/trust.js";
+import type { SourceAuthority } from "../types/memory.js";
 
 export type EmbeddingMode = "onnx" | "bm25-only";
 
@@ -32,6 +34,8 @@ export interface RexConfig {
   shareGitWorktrees: boolean;
   /** Absolute roots that `project_path` must be inside of (`REX_ALLOWED_ROOTS`). Empty means no restriction. */
   allowedRoots: string[];
+  /** Highest `source_authority` a payload may carry (`REX_MAX_AUTHORITY`). Undefined means no limit. */
+  maxAuthority?: SourceAuthority;
 }
 
 function resolveDefaultDataDir(): string {
@@ -82,6 +86,23 @@ export function parseAllowedRoots(raw: string | undefined): string[] {
   return roots;
 }
 
+/**
+ * Parses `REX_MAX_AUTHORITY`. Unset or empty means no limit. Any other value that is not an
+ * authority level stops the server at start, so a typo never turns the limit off by accident.
+ */
+export function parseMaxAuthority(raw: string | undefined): SourceAuthority | undefined {
+  const value = raw?.trim().toLowerCase();
+  if (!value) return undefined;
+  const level = AUTHORITY_LEVELS.find((candidate) => candidate === value);
+  if (!level) {
+    throw new Error(
+      `Invalid REX_MAX_AUTHORITY '${raw?.trim()}'. Use one of: ${AUTHORITY_LEVELS.join(", ")} ` +
+        `(highest to lowest), or unset it for no limit.`
+    );
+  }
+  return level;
+}
+
 export function loadConfig(): RexConfig {
   const dataDir = resolveDefaultDataDir();
   const modeRaw = process.env.REX_EMBEDDING_MODE?.trim().toLowerCase();
@@ -102,5 +123,6 @@ export function loadConfig(): RexConfig {
     autoPruneWriteInterval: parsePositiveInt(process.env.REX_AUTO_PRUNE_INTERVAL, 25, 5),
     shareGitWorktrees: process.env.REX_SHARE_WORKTREES?.trim().toLowerCase() === "true",
     allowedRoots: parseAllowedRoots(process.env.REX_ALLOWED_ROOTS),
+    maxAuthority: parseMaxAuthority(process.env.REX_MAX_AUTHORITY),
   };
 }
