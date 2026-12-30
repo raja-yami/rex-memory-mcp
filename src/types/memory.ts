@@ -229,5 +229,11 @@ export interface RepoStatusReport {
     dimensions: number;
     runtimeState: "unloaded" | "loading" | "ready" | "disabled" | "error";
     loadedInRam: boolean;
+    /** `ok`, or a mismatch between the configured model and the stored vector index. */
+    indexStatus: "ok" | "mismatch_dims" | "mismatch_model";
+    /** Dimension of the vector table actually in the database. `dimensions` is the configured value. */
+    indexDimensions: number;
+    /** Model recorded in the database when the vector index was built. `modelId` is the configured value. */
+    indexModel: string;
   };
 }

@@ -237,6 +237,7 @@ export class MemoryPipelineOrchestrator {
     this.lastTouchedIdentity = identity;
     return this.storagePool.withAdapter(identity, (adapter) => {
       const stats = adapter.getStats();
+      const index = adapter.getEmbeddingIndexState();
       this.hotCache.syncDataVersion(adapter, stats.dataVersion);
 
       return {
@@ -258,6 +259,9 @@ export class MemoryPipelineOrchestrator {
           dimensions: this.embeddingProvider.dimensions,
           runtimeState: this.embeddingProvider.getState(),
           loadedInRam: this.embeddingProvider.isReady(),
+          indexStatus: index.status,
+          indexDimensions: index.indexDimensions,
+          indexModel: index.indexModel,
         },
       };
     });
