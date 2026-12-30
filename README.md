@@ -101,8 +101,8 @@ A missing `memories_fts` table is rebuilt even on schema v2. On first open, the 
 | :--- | :--- | :--- |
 | `REX_MEMORY_DIR` | Windows: `%LOCALAPPDATA%\rex-memory` (fallback `~\AppData\Local\rex-memory`)<br>macOS: `~/Library/Application Support/rex-memory`<br>Linux and other platforms: `$XDG_DATA_HOME/rex-memory` (fallback `~/.local/share/rex-memory`) | Root directory for per-repo databases and shared ONNX cache. |
 | `REX_EMBEDDING_MODE` | `onnx` | `onnx` (lazy q8 ONNX + BM25 fallback) or `bm25-only`. |
-| `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model (change for multilingual if needed). |
-| `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. |
+| `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model. Set it before the first use of a database. Do not change it on an existing database (see the warning below). |
+| `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. Do not change it on an existing database (see the warning below). |
 | `REX_EMBEDDING_IDLE_MS` | `300000` | Idle delay in ms after the last inference finishes before releasing the ONNX pipeline. |
 | `REX_MAX_ACTIVE_REPOS` | `3` | Maximum open repository databases per process. |
 | `REX_HOT_CACHE_MAX_ITEMS` | `250` | Maximum entries in the process-wide query LRU cache. |
