@@ -93,7 +93,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Retrieve Relevant Project Memories",
       description:
-        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English.",
+        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English. If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
       inputSchema: MemoryRetrieveToolSchema,
       annotations: {
         readOnlyHint: true,
@@ -192,7 +192,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Inspect Repository Memory Status",
       description:
-        "Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state.",
+        "Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state. When the vector index does not match the configured embedding model, the result carries a `notice` explaining how to fix it.",
       inputSchema: MemoryStatusToolSchema,
       annotations: {
         readOnlyHint: true,

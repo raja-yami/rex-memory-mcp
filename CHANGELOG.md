@@ -8,6 +8,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 - `rex_meta` table recording the embedding model, dimension, and embedding schema version of each database. `memory_status` now reports the stored index in `embeddingEngine.indexStatus` (`ok`, `mismatch_dims`, `mismatch_model`), `indexDimensions`, and `indexModel`. `dimensions` and `modelId` still show the configuration.
 - `rex-memory-mcp --reindex [--project <path>]` rebuilds the vector index of one repository with the configured model. It is command-line only, refuses `bm25-only` mode, and swaps the index in one transaction.
+- `notice` field in `memory_retrieve` and `memory_status` results, present only when the vector index does not match the configured model or dimensions. It names the cause and the `--reindex` command. With an `ok` index the output is unchanged. In `memory_retrieve` the notice is counted in `max_tokens`. ADR in `docs/decisions/0001-index-mismatch-notice.md`.
 - Tests for index mismatch, reindex, and migration from v0.1.1 databases, with SQL-dump fixtures in `tests/fixtures/` and the script that regenerates them.
 - `docs/TRUST-MODEL.md`: trust assumptions for `project_path`, `source_authority`, and per-repository isolation.
 - `.verdictgate.json` with `typecheck`, `build`, and `test` gates.

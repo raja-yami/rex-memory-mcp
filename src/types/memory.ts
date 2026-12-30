@@ -159,6 +159,8 @@ export interface RetrievalResult {
   maxTokens: number;
   omittedCount: number;
   retrievalMode: "hybrid-onnx-bm25" | "lexical-bm25-graph";
+  /** Only present when the vector index does not match the configuration. */
+  notice?: string;
   cacheHit: boolean;
   items: RetrievedMemoryItem[];
 }
@@ -247,4 +249,6 @@ export interface RepoStatusReport {
     /** Model recorded in the database when the vector index was built. `modelId` is the configured value. */
     indexModel: string;
   };
+  /** Only present when the vector index does not match the configuration. */
+  notice?: string;
 }

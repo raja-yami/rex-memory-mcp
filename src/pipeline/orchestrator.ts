@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { RexConfig } from "../config/env.js";
+import { indexNotice } from "../core/index-notice.js";
 import { logger } from "../core/logger.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
@@ -282,6 +283,7 @@ export class MemoryPipelineOrchestrator {
     return this.storagePool.withAdapter(identity, (adapter) => {
       const stats = adapter.getStats();
       const index = adapter.getEmbeddingIndexState();
+      const notice = indexNotice(index.status);
       this.hotCache.syncDataVersion(adapter, stats.dataVersion);
 
       return {
@@ -307,6 +309,7 @@ export class MemoryPipelineOrchestrator {
           indexDimensions: index.indexDimensions,
           indexModel: index.indexModel,
         },
+        ...(notice === undefined ? {} : { notice }),
       };
     });
   }
