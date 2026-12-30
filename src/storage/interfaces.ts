@@ -62,6 +62,13 @@ export interface IMemoryStorageAdapter {
   readonly repoId: string;
   readonly connectionGeneration: number;
   readonly canonicalRoot: string;
+  /** True for an inspection-only adapter: it never migrates or writes, and write calls throw. */
+  readonly readOnly: boolean;
+
+  /** False when the database file has no Rex tables (for example an empty file). */
+  isInitialized(): boolean;
+  /** The `user_version` in the file, and whether opening it for writing would migrate it. */
+  getSchemaInfo(): { schemaVersion: number; migrationPending: boolean };
 
   /**
    * Reads SQLite `PRAGMA data_version` (or remote revision counter) to detect external
@@ -179,6 +186,10 @@ export interface IMemoryStorageAdapter {
 }
 
 export interface IStoragePool {
+  /** True when a database file exists for the repository. Creates nothing. */
+  hasDatabase(identity: ResolvedRepoIdentity): boolean;
+  /** Short-lived read-only adapter for inspection. Never creates, migrates or writes. Throws if no database exists. */
+  withReadOnlyAdapter<T>(identity: ResolvedRepoIdentity, use: (adapter: IMemoryStorageAdapter) => T | Promise<T>): Promise<T>;
   withAdapter<T>(identity: ResolvedRepoIdentity, use: (adapter: IMemoryStorageAdapter) => T | Promise<T>): Promise<T>;
   closeAll(): void;
 }

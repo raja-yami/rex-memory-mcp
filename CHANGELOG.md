@@ -8,15 +8,21 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 - `rex_meta` table recording the embedding model, dimension, and embedding schema version of each database. `memory_status` now reports the stored index in `embeddingEngine.indexStatus` (`ok`, `mismatch_dims`, `mismatch_model`), `indexDimensions`, and `indexModel`. `dimensions` and `modelId` still show the configuration.
 - `rex-memory-mcp --reindex [--project <path>]` rebuilds the vector index of one repository with the configured model. It is command-line only, refuses `bm25-only` mode, and swaps the index in one transaction.
+- `notice` field in `memory_retrieve` and `memory_status` results, present only when the vector index does not match the configured model or dimensions. It names the cause and the `--reindex` command. With an `ok` index the output is unchanged. In `memory_retrieve` the notice is counted in `max_tokens`. ADR in `docs/decisions/0001-index-mismatch-notice.md`.
+- Read-only open mode for the SQLite adapter, used by `memory_status` and by `memory_prune` with `dry_run: true`. It never creates a directory or file, never migrates, never changes the journal mode, and does not load `sqlite-vec` (`sqliteVecEnabled` reports whether the extension file is available). When no `-wal` or `-shm` file exists it opens the database `immutable`, so it creates no side file either. ADR in `docs/decisions/0002-readonly-inspection-path.md`.
+- `memory_status` returns `status: "not_initialized"` for a repository without a database, and `schemaVersion` with `migrationPending: true` for a database that is still at schema version 2. `memory_prune` with `dry_run: true` returns `status: "not_initialized"` with zero counts when there is no database.
+- Tool annotations are pinned by `tests/tool-annotations.test.mjs`. `memory_retrieve` changes from `readOnlyHint: true` to `false`, because it increments `access_count` and may create or migrate the database on first use. Clients that ask before running tools that are not read-only may now prompt on every retrieve call. The other annotation values do not change. The descriptions of `memory_prune` (what `dry_run: true` and `dry_run: false` do) and `memory_status` (read-only, `not_initialized`, `migrationPending`) now say so, and README and `docs/TRUST-MODEL.md` explain the read-only path and the annotations.
 - Tests for index mismatch, reindex, and migration from v0.1.1 databases, with SQL-dump fixtures in `tests/fixtures/` and the script that regenerates them.
 - `docs/TRUST-MODEL.md`: trust assumptions for `project_path`, `source_authority`, and per-repository isolation.
 - `.verdictgate.json` with `typecheck`, `build`, and `test` gates.
 
 ### Changed
 
+- `memory_status` and `memory_prune` with `dry_run: true` no longer create a database, no longer run the schema migration, and no longer archive duplicate rows when opening a legacy database. Before, the first `memory_status` call on a new or 0.1.x repository did all of that. The first store, retrieve, resolve or real prune still does. `memory_status` also no longer touches the query cache bookkeeping, and it does not use a pooled connection.
 - Database schema version is now 3. Opening a 0.1.x database migrates it in one transaction and only adds `rex_meta`. The migration records `Xenova/all-MiniLM-L6-v2` and the dimension of the existing vector table.
 - If the configured model or dimension differs from the stored index, Rex logs one warning per database, answers with BM25 and graph search only, and stores new memories as `pending` without writing vectors. Before, a changed `REX_EMBEDDING_DIMS` made `memory_status` report the new value while the index kept the old one.
 - `tests/embedding-dimension.test.mjs` runs in `npm test`. It reproduces the changed-dimension bug and checks `indexDimensions` and `indexStatus`.
+- Existing tests that used `memory_status` to create or migrate a database now call `memory_prune` or `memory_retrieve` for that (`tests/helpers.mjs`, `bm25-tokenization`, `e2e-contract`, `embedding-dimension`, `embedding-meta`, `embedding-status`, `storage-integrity`). The failed-migration test uses `memory_prune` so the migration is still attempted.
 - Three existing assertions on `user_version` changed from 2 to 3 (`tests/storage-integrity.test.mjs`, `tests/bm25-tokenization.test.mjs`).
 
 ### Upgrade notes

@@ -68,7 +68,6 @@ test("End-to-end Rex Memory MCP: repo isolation, conflict resolution, multi-wind
     }));
     assert.equal(statusUpper.repoId, statusLower.repoId);
   }
-  assert.equal(statusUpper.sqliteVecEnabled, true);
 
   // 3. Store memories in Repo A & Repo B and verify strict per-repo isolation
   const storeRepoA = parseToolJson(
@@ -98,6 +97,11 @@ test("End-to-end Rex Memory MCP: repo isolation, conflict resolution, multi-wind
     })
   );
   assert.equal(storeRepoA.stored.length, 2);
+  const statusAfterStore = parseToolJson(await client.callTool({
+    name: "memory_status",
+    arguments: { project_path: repoADir },
+  }));
+  assert.equal(statusAfterStore.sqliteVecEnabled, true);
   const initialDbPlanId = storeRepoA.stored[0].id;
 
   await client.callTool({

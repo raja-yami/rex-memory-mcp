@@ -159,6 +159,8 @@ export interface RetrievalResult {
   maxTokens: number;
   omittedCount: number;
   retrievalMode: "hybrid-onnx-bm25" | "lexical-bm25-graph";
+  /** Only present when the vector index does not match the configuration. */
+  notice?: string;
   cacheHit: boolean;
   items: RetrievedMemoryItem[];
 }
@@ -203,6 +205,8 @@ export interface PruneResult {
   decayedArchived: number;
   pendingEmbeddingsBackfilled: number;
   consolidationCandidates: ConsolidationCandidateCluster[];
+  /** Only present for a dry run on a repository that has no database yet. Nothing was created. */
+  status?: "not_initialized";
 }
 
 /** Outcome of `--reindex`: the vector index was rebuilt with the configured model. */
@@ -246,5 +250,28 @@ export interface RepoStatusReport {
     indexDimensions: number;
     /** Model recorded in the database when the vector index was built. `modelId` is the configured value. */
     indexModel: string;
+  };
+  /** Only present when the vector index does not match the configuration. */
+  notice?: string;
+  /**
+   * Only present (with `migrationPending: true`) when the database file is still at an older schema.
+   * `memory_status` never migrates; the first store, retrieve or real prune does.
+   */
+  schemaVersion?: number;
+  migrationPending?: true;
+}
+
+/** `memory_status` for a repository that has no database yet. Nothing is created. */
+export interface NotInitializedStatusReport {
+  status: "not_initialized";
+  repoId: string;
+  canonicalRoot: string;
+  dbPath: string;
+  embeddingEngine: {
+    configuredMode: "onnx" | "bm25-only";
+    modelId: string;
+    dimensions: number;
+    runtimeState: "unloaded" | "loading" | "ready" | "disabled" | "error";
+    loadedInRam: boolean;
   };
 }

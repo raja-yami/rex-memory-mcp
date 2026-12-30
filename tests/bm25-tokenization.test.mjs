@@ -113,6 +113,8 @@ test("BM25-only tokenization matches mid-delimiter identifiers, special-symbol q
   assert.equal(specialRes.items[0].topicKey, "storage.engine");
 
   // 3. Prepare legacyRepoDir to test automatic FTS5 migration from v0/v1 `tokenchars '_.-/'`
+  // memory_status no longer creates the database, so open it for writing with a real prune first.
+  parseToolJson(await client.callTool({ name: "memory_prune", arguments: { project_path: legacyRepoDir } }));
   const legacyStatus = parseToolJson(
     await client.callTool({
       name: "memory_status",

@@ -1,4 +1,5 @@
 import { extractCodeEntities } from "../core/code-extractor.js";
+import { indexNoticeCandidates } from "../core/index-notice.js";
 import { normalizeRelativeFilePath } from "../core/repo-resolver.js";
 import { packWithinTokenBudget } from "../core/token-budget.js";
 import type { IEmbeddingProvider } from "../embeddings/interface.js";
@@ -266,6 +267,7 @@ export async function retrieveMemoriesTwoStage(
     repoId: adapter.repoId,
     maxTokens: query.maxTokens,
     retrievalMode,
+    notices: indexNoticeCandidates(adapter.getEmbeddingIndexState().status),
   });
 
   if (result.items.length > 0) {

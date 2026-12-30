@@ -93,10 +93,10 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Retrieve Relevant Project Memories",
       description:
-        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English.",
+        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English. If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
       inputSchema: MemoryRetrieveToolSchema,
       annotations: {
-        readOnlyHint: true,
+        readOnlyHint: false,
         destructiveHint: false,
         idempotentHint: true,
         openWorldHint: false,
@@ -162,7 +162,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Prune & Consolidate Repository Memories",
       description:
-        "Run TTL cleanup, content-hash deduplication, pending vector backfill, episodic decay pruning, or discover episodic clusters ready for semantic consolidation.",
+        "Run TTL cleanup, content-hash deduplication, pending vector backfill, episodic decay pruning, or discover episodic clusters ready for semantic consolidation. With dry_run=false it archives memories and writes to the database, so this tool is not read-only. With dry_run=true it only counts what would change, through a read-only connection: it writes nothing, creates no database, and does not migrate one.",
       inputSchema: MemoryPruneToolSchema,
       annotations: {
         readOnlyHint: false,
@@ -192,7 +192,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Inspect Repository Memory Status",
       description:
-        "Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state.",
+        "Read-only: never creates, migrates or writes a database. Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state. A repository without a database returns status=not_initialized, and a database still at schema version 2 reports migrationPending. When the vector index does not match the configured embedding model, the result carries a `notice` explaining how to fix it.",
       inputSchema: MemoryStatusToolSchema,
       annotations: {
         readOnlyHint: true,

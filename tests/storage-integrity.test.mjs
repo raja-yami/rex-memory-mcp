@@ -22,7 +22,7 @@ test("Legacy active duplicates are repaired before creating the partial unique i
   db.exec("DROP INDEX idx_active_hash");
   db.prepare("UPDATE memories SET content_hash = ? WHERE id = ?").run(row(strong.id).content_hash, weak.id);
   const next = await connect();
-  await next.run("memory_status");
+  await next.run("memory_retrieve", { query: "copy" });
   assert.equal(row(weak.id).status, "archived");
   assert.equal(row(strong.id).status, "active");
   assert.throws(() => db.prepare("UPDATE memories SET status='active' WHERE id=?").run(weak.id), /UNIQUE/);

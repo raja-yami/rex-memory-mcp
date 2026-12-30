@@ -40,8 +40,11 @@ test("memory_status reports the actual vector index dimensions and flags a confi
   fs.mkdirSync(projectPath, { recursive: true });
 
   const status = (dims) =>
-    withSession({ REX_MEMORY_DIR: dataDir, REX_EMBEDDING_DIMS: String(dims) }, async (client) =>
-      parseToolJson(await client.callTool({ name: "memory_status", arguments: { project_path: projectPath } })));
+    withSession({ REX_MEMORY_DIR: dataDir, REX_EMBEDDING_DIMS: String(dims) }, async (client) => {
+      // memory_status no longer creates the database, so open it for writing with a real prune first.
+      parseToolJson(await client.callTool({ name: "memory_prune", arguments: { project_path: projectPath } }));
+      return parseToolJson(await client.callTool({ name: "memory_status", arguments: { project_path: projectPath } }));
+    });
 
   const first = await status(384);
   assert.equal(first.embeddingEngine.dimensions, 384, "setup: first session should report 384");
