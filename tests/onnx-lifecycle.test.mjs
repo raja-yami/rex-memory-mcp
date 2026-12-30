@@ -50,7 +50,11 @@ test("Non-blocking ONNX mode serves immediately via BM25 fallback without timing
   const elapsedMs = Date.now() - startMs;
 
   assert.equal(storeRes.stored.length, 1);
-  assert.ok(elapsedMs < 3000, `Expected non-blocking store (<3000ms), took ${elapsedMs}ms`);
+  // The proof of "non-blocking" is that the vector is deferred: the model is still loading, so the entry waits as pending.
+  assert.equal(storeRes.stored[0].embeddingStatus, "pending", "the store call must not wait for the embedding model");
+  // The time bound is only a safety net against a call that hangs or waits for the model download. It is generous
+  // because a loaded machine can take several seconds to start the server and answer.
+  assert.ok(elapsedMs < 10000, `Expected non-blocking store (<10000ms), took ${elapsedMs}ms`);
 
   const retrieveRes = parseToolJson(
     await client.callTool({
