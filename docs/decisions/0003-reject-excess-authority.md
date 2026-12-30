@@ -27,3 +27,9 @@ may use.
 - The cap limits the highest rank a client can claim. It does not make the claim true. A client can
   still send the cap value on every entry, so Rex stays unsafe for mutually untrusted clients.
 - The supersede hierarchy in `stage3-conflict.ts` is not changed by this decision.
+## Amendment (task 1.14)
+`memory_resolve_conflict` with `resolution: "merge"` creates an entry that Rex itself marks
+`user_explicit`. Without a cap, a client could use it to create an active `user_explicit` entry even
+when `REX_MAX_AUTHORITY=agent_inferred`. The merge entry now has authority
+`min(user_explicit, REX_MAX_AUTHORITY)`. Nothing is rejected here, because the client sent no
+authority. With the option unset the merge entry stays `user_explicit`.

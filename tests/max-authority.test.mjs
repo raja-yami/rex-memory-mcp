@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fact, registerSourceModules, session, snapshotAll, tempWorkspace } from "./helpers.mjs";
+import { fact, readOnly, registerSourceModules, session, snapshotAll, tempWorkspace } from "./helpers.mjs";
 
 registerSourceModules();
 
@@ -158,4 +158,45 @@ test("memory_store is the only tool whose input carries an authority (guard for 
     for (const tool of tools) walk(tool.inputSchema, tool.name);
     assert.deepEqual([...new Set(holders)], ["memory_store"], "a new tool that accepts authority needs the REX_MAX_AUTHORITY check");
   });
+});
+
+// Task 1.14: memory_resolve_conflict with resolution "merge" stores its entry as user_explicit.
+// With REX_MAX_AUTHORITY set, that entry must not be above the limit (min of the two).
+async function mergedAuthority(t, limit) {
+  const { project, data } = setup(t);
+  const env = { REX_MEMORY_DIR: data, ...(limit ? { REX_MAX_AUTHORITY: limit } : {}) };
+  const { result } = await session(env, async ({ call }) => {
+    const first = await call("memory_store", {
+      project_path: project,
+      entries: [entry("merge source one about retry policy", "agent_inferred"), entry("merge source two about retry policy", "agent_inferred")],
+    });
+    const merged = await call("memory_resolve_conflict", {
+      project_path: project,
+      resolution: "merge",
+      losing_ids: first.stored.map((s) => s.id),
+      merged_content: "Consolidated retry policy: three attempts with backoff",
+    });
+    const { dbPath } = await call("memory_status", { project_path: project });
+    const db = readOnly(dbPath);
+    try {
+      return db.prepare("SELECT source_authority, status FROM memories WHERE id = ?").get(merged.activeId);
+    } finally {
+      db.close();
+    }
+  });
+  return result;
+}
+test("a merge entry is capped at REX_MAX_AUTHORITY instead of being stored as user_explicit", async (t) => {
+  for (const limit of ["agent_inferred", "verified_code"]) {
+    const row = await mergedAuthority(t, limit);
+    assert.equal(row.status, "active");
+    assert.equal(row.source_authority, limit, `merge entry must not be above the limit '${limit}'`);
+  }
+});
+test("without a limit, or with the limit at user_explicit, a merge entry stays user_explicit", async (t) => {
+  for (const limit of [undefined, "user_explicit"]) {
+    const row = await mergedAuthority(t, limit);
+    assert.equal(row.status, "active");
+    assert.equal(row.source_authority, "user_explicit");
+  }
 });

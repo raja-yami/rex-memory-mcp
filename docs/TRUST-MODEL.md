@@ -66,7 +66,7 @@ Off by default. Set it to `user_explicit`, `verified_code`, or `agent_inferred` 
 Limits that remain:
 
 - The client still chooses the authority. The option only caps the highest level it can claim. A client can send the cap value on every entry. This is why neither option makes Rex safe for clients that do not trust each other.
-- `memory_resolve_conflict` with `resolution: "merge"` is not covered. It takes no authority from the client, but it stores the merged entry as `user_explicit` whatever the limit is. A client can use it to create an active `user_explicit` entry even when `REX_MAX_AUTHORITY=agent_inferred`. This is open as a follow-up (see the PR notes).
+- `memory_resolve_conflict` takes no authority from the client. A `resolution: "merge"` entry is created by Rex as `user_explicit`, capped at `REX_MAX_AUTHORITY` (task 1.14). Without the limit it stays `user_explicit`, as in 0.1.x. The caller still chooses the merged content, so a merge can replace the text of a lower-authority memory with the caller's own text.
 - Entries stored before the option was set keep the authority they have.
 
 ### The two options do not make Rex safe for untrusted clients

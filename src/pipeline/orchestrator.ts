@@ -3,7 +3,7 @@ import path from "node:path";
 import type { RexConfig } from "../config/env.js";
 import { indexNotice } from "../core/index-notice.js";
 import { logger } from "../core/logger.js";
-import { assertAuthorityWithinLimit } from "../core/trust.js";
+import { assertAuthorityWithinLimit, capAuthority } from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
 import type { IEmbeddingProvider } from "../embeddings/interface.js";
@@ -207,7 +207,8 @@ export class MemoryPipelineOrchestrator {
         topicKey: params.mergedTopicKey ?? records.find((r) => r.topicKey)?.topicKey ?? undefined,
         filePaths: [...new Set(records.flatMap((r) => r.filePaths))],
         symbols: [...new Set(records.flatMap((r) => r.symbols))],
-        sourceAuthority: "user_explicit",
+        // A merge result is created by Rex, so REX_MAX_AUTHORITY caps it like any client-sent authority.
+        sourceAuthority: capAuthority("user_explicit", this.config.maxAuthority),
       }, identity));
       const vector = await this.embeddingProvider.tryEmbedNonBlocking(candidate.normalizedContent);
       merge = { id: generateMemoryId(), candidate, vector };

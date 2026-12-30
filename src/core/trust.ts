@@ -43,3 +43,12 @@ export function assertAuthorityWithinLimit(
       `or ask the operator to change REX_MAX_AUTHORITY.`
   );
 }
+
+/**
+ * The authority an entry created by Rex itself may carry: `wanted`, but never above `maxAuthority`.
+ * Used for merge results, whose authority is not sent by the client. `undefined` means no limit.
+ */
+export function capAuthority(wanted: SourceAuthority, maxAuthority: SourceAuthority | undefined): SourceAuthority {
+  if (!maxAuthority) return wanted;
+  return AUTHORITY_RANK[wanted] > AUTHORITY_RANK[maxAuthority] ? maxAuthority : wanted;
+}
