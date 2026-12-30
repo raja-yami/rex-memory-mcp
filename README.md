@@ -73,7 +73,7 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
 
 ## Storage and search
 
-Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`.
+Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`. Rex assumes one trusted local client. See [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md) for what `project_path` and `source_authority` do and do not protect.
 
 Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and sets `PRAGMA user_version = 2`.
 
