@@ -186,6 +186,10 @@ export interface IMemoryStorageAdapter {
 }
 
 export interface IStoragePool {
+  /** True when a database file exists for the repository. Creates nothing. */
+  hasDatabase(identity: ResolvedRepoIdentity): boolean;
+  /** Short-lived read-only adapter for inspection. Never creates, migrates or writes. Throws if no database exists. */
+  withReadOnlyAdapter<T>(identity: ResolvedRepoIdentity, use: (adapter: IMemoryStorageAdapter) => T | Promise<T>): Promise<T>;
   withAdapter<T>(identity: ResolvedRepoIdentity, use: (adapter: IMemoryStorageAdapter) => T | Promise<T>): Promise<T>;
   closeAll(): void;
 }

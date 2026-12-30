@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { legacyProject, registerSourceModules, session, snapshotAll, tempRoot } from "./helpers.mjs";
+import { legacyProject, openDatabase, registerSourceModules, session, snapshotAll, tempRoot } from "./helpers.mjs";
 
 registerSourceModules();
 
@@ -144,8 +144,10 @@ test("A read-only open next to a live writer reads committed WAL data and create
   const root = tempRoot(t);
   const project = path.join(root, "proj");
   fs.mkdirSync(project);
-  const { result } = await session({ REX_MEMORY_DIR: path.join(root, "data") }, ({ call }) =>
-    call("memory_status", { project_path: project }));
+  const { result } = await session({ REX_MEMORY_DIR: path.join(root, "data") }, async ({ call }) => {
+    await openDatabase(call, project);
+    return call("memory_status", { project_path: project });
+  });
   const dbPath = result.dbPath;
   const dir = path.dirname(dbPath);
   const { repoId } = new RepoResolver().resolve(project);

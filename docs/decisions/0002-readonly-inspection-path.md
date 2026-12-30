@@ -37,6 +37,9 @@ with `dry_run: true` goes through the same path. An inspection call can therefor
      no new file.
    - If neither exists, no process has the database open, so the adapter opens it with the SQLite
      `immutable=1` URI parameter. SQLite then does no locking and creates no side file.
+   - With a live writer, `memory.db` and `memory.db-wal` are never changed by the reader. The
+     content of `memory.db-shm` can change, because every reader of a WAL database updates its
+     read marks in that shared-memory file. It holds no data and is rebuilt when needed.
    - Residual risk: a writer that starts between the existence check and the end of the read. The
      read may then return stale or inconsistent counts for that call. The file is never written by
      the reader, so no data is at risk.

@@ -43,6 +43,8 @@ export async function fixture(t) {
   }
 
   const first = await connect();
+  // memory_status is read-only and no longer creates the database. A real prune opens it for writing.
+  await first.run("memory_prune", {});
   const status = await first.run("memory_status");
   assert.ok(path.resolve(status.dbPath).startsWith(path.resolve(root) + path.sep));
   const db = new DatabaseSync(status.dbPath);
@@ -119,6 +121,9 @@ export function tempRoot(t, prefix = "rex-identity-") {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return root;
 }
+
+// memory_status is read-only: it neither creates nor migrates a database. A real prune does both.
+export const openDatabase = (call, project) => call("memory_prune", { project_path: project });
 
 // Runs one stdio MCP session (bm25-only unless `env` says otherwise). Returns the callback
 // result and a reader for the server's stderr.

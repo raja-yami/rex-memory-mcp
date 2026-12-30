@@ -4,7 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
-  legacyProject, metaRows, readOnly, registerSourceModules, session, snapshotAll, tempRoot, vecDimensions,
+  legacyProject, metaRows, openDatabase, readOnly, registerSourceModules, session, snapshotAll, tempRoot, vecDimensions,
 } from "./helpers.mjs";
 
 registerSourceModules();
@@ -16,7 +16,10 @@ test("A new database records model, dimensions and schema version in rex_meta", 
   const project = path.join(root, "proj");
   fs.mkdirSync(project);
   const env = { REX_MEMORY_DIR: path.join(root, "data"), REX_EMBEDDING_DIMS: "512", REX_EMBEDDING_MODEL: "example/model-512" };
-  const { result: status } = await session(env, ({ call }) => call("memory_status", { project_path: project }));
+  const { result: status } = await session(env, async ({ call }) => {
+    await openDatabase(call, project);
+    return call("memory_status", { project_path: project });
+  });
 
   assert.deepEqual(metaRows(status.dbPath), {
     embedding_dims: "512",
@@ -67,7 +70,7 @@ test("Migration from a v0.1.1 database (384) adds metadata, keeps every existing
 
 test("Migration of a v0.1.1 database built with 768 dimensions records the real index dimension", async (t) => {
   const { dataDir, project, dbPath } = await legacyProject(t, "v0.1.1-memory-768.sql");
-  await session({ REX_MEMORY_DIR: dataDir }, ({ call }) => call("memory_status", { project_path: project }));
+  await session({ REX_MEMORY_DIR: dataDir }, ({ call }) => openDatabase(call, project));
   assert.deepEqual(metaRows(dbPath), {
     embedding_dims: "768", embedding_model_id: DEFAULT_MODEL, embedding_schema_version: "1",
   });
@@ -82,8 +85,9 @@ test("A failing migration rolls back completely and leaves the v0.1.1 database a
   db.close();
   const before = snapshotAll(dbPath);
 
+  // memory_prune opens the database for writing, which attempts the migration.
   const failed = await session({ REX_MEMORY_DIR: dataDir }, ({ client }) =>
-    client.callTool({ name: "memory_status", arguments: { project_path: project } }));
+    client.callTool({ name: "memory_prune", arguments: { project_path: project } }));
   assert.equal(failed.result.isError, true);
 
   const after = snapshotAll(dbPath);
@@ -96,10 +100,13 @@ test("Reopening a migrated database does not rewrite its metadata", async (t) =>
   const project = path.join(root, "proj");
   fs.mkdirSync(project);
   const env = { REX_MEMORY_DIR: path.join(root, "data") };
-  const { result: first } = await session(env, ({ call }) => call("memory_status", { project_path: project }));
+  const { result: first } = await session(env, async ({ call }) => {
+    await openDatabase(call, project);
+    return call("memory_status", { project_path: project });
+  });
   const db = new DatabaseSync(first.dbPath);
   db.prepare("UPDATE rex_meta SET value = 'marker' WHERE key = 'embedding_schema_version'").run();
   db.close();
-  await session(env, ({ call }) => call("memory_status", { project_path: project }));
+  await session(env, ({ call }) => openDatabase(call, project));
   assert.equal(metaRows(first.dbPath).embedding_schema_version, "marker");
 });

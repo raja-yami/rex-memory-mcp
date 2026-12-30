@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { RexConfig } from "../../config/env.js";
 import { logger } from "../../core/logger.js";
@@ -23,6 +24,43 @@ export class SqliteStoragePool implements IStoragePool {
     this.onEvict = onEvict;
   }
 
+  private databasePath(repoId: string): string {
+    return path.join(this.config.reposDir, repoId, "memory.db");
+  }
+
+  public hasDatabase(identity: ResolvedRepoIdentity): boolean {
+    return fs.existsSync(this.databasePath(identity.repoId));
+  }
+
+  /**
+   * Runs `use` on a short-lived read-only adapter. It is not pooled: it takes no pool slot, never
+   * migrates or creates anything, and is closed as soon as `use` settles. Throws if no database exists.
+   */
+  public async withReadOnlyAdapter<T>(
+    identity: ResolvedRepoIdentity,
+    use: (adapter: IMemoryStorageAdapter) => T | Promise<T>
+  ): Promise<T> {
+    if (this.closed) throw new Error("Storage pool is closed");
+    const adapter = new SqliteStorageAdapter({
+      repoId: identity.repoId, canonicalRoot: identity.canonicalRoot,
+      dbPath: this.databasePath(identity.repoId),
+      embeddingDims: this.config.embeddingDims,
+      embeddingModel: this.config.embeddingModel,
+      busyTimeoutMs: this.config.sqliteBusyTimeoutMs,
+      cacheSizeKib: this.config.sqliteCacheSizeKib,
+      readOnly: true,
+    });
+    try {
+      return await use(adapter);
+    } finally {
+      try {
+        adapter.close();
+      } catch (err) {
+        logger.warn("Error closing read-only SQLite adapter", err);
+      }
+    }
+  }
+
   private tryAcquire(identity: ResolvedRepoIdentity): Entry | undefined {
     if (this.closed) throw new Error("Storage pool is closed");
     const { repoId, canonicalRoot } = identity;
@@ -35,7 +73,7 @@ export class SqliteStoragePool implements IStoragePool {
       }
       const adapter = new SqliteStorageAdapter({
         repoId, canonicalRoot,
-        dbPath: path.join(this.config.reposDir, repoId, "memory.db"),
+        dbPath: this.databasePath(repoId),
         embeddingDims: this.config.embeddingDims,
         embeddingModel: this.config.embeddingModel,
         busyTimeoutMs: this.config.sqliteBusyTimeoutMs,

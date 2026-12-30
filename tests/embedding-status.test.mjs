@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { legacyProject, metaRows, registerSourceModules, session, tempRoot, vecDimensions } from "./helpers.mjs";
+import { legacyProject, metaRows, openDatabase, registerSourceModules, session, tempRoot, vecDimensions } from "./helpers.mjs";
 
 registerSourceModules();
 
@@ -12,8 +12,10 @@ test("memory_status reports an ok index for a new database", async (t) => {
   const root = tempRoot(t);
   const project = path.join(root, "proj");
   fs.mkdirSync(project);
-  const { result: status } = await session({ REX_MEMORY_DIR: path.join(root, "data") }, ({ call }) =>
-    call("memory_status", { project_path: project }));
+  const { result: status } = await session({ REX_MEMORY_DIR: path.join(root, "data") }, async ({ call }) => {
+    await openDatabase(call, project);
+    return call("memory_status", { project_path: project });
+  });
 
   assert.equal(status.embeddingEngine.indexStatus, "ok");
   assert.equal(status.embeddingEngine.indexDimensions, 384);
@@ -58,7 +60,7 @@ test("Changing REX_EMBEDDING_MODEL with the same dimensions reports mismatch_mod
   const env = { REX_MEMORY_DIR: path.join(root, "data") };
   const base = { project_path: project };
 
-  await session(env, ({ call }) => call("memory_status", base));
+  await session(env, ({ call }) => openDatabase(call, project));
   const { result: status } = await session({ ...env, REX_EMBEDDING_MODEL: "example/other-model" }, ({ call }) =>
     call("memory_status", base));
 

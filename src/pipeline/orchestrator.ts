@@ -18,6 +18,7 @@ import type {
   PruneResult,
   PruneStrategy,
   ReindexResult,
+  NotInitializedStatusReport,
   RepoStatusReport,
   ResolveConflictInput,
   ResolveConflictResult,
@@ -223,6 +224,7 @@ export class MemoryPipelineOrchestrator {
     dryRun: boolean;
   }): Promise<PruneResult> {
     const identity = this.repoResolver.resolve(params.projectPath);
+    if (params.dryRun) return this.dryRunPrune(identity, params.strategy);
     this.lastTouchedIdentity = identity;
     return this.storagePool.withAdapter(identity, (adapter) => {
       return runPruneAndMaintenanceStage(adapter, this.embeddingProvider, this.hotCache, {
@@ -231,6 +233,32 @@ export class MemoryPipelineOrchestrator {
         backfillLimit: 30,
       });
     });
+  }
+
+  /**
+   * `dry_run: true`: counts what a real prune would do, through a read-only connection. It creates
+   * no database, runs no migration and writes nothing.
+   */
+  private async dryRunPrune(identity: ResolvedRepoIdentity, strategy: PruneStrategy): Promise<PruneResult> {
+    const result = this.storagePool.hasDatabase(identity)
+      ? await this.storagePool.withReadOnlyAdapter(identity, (adapter) => {
+          this.lastTouchedIdentity = identity;
+          return adapter.isInitialized()
+            ? runPruneAndMaintenanceStage(adapter, this.embeddingProvider, this.hotCache, { strategy, dryRun: true })
+            : null;
+        })
+      : null;
+    return result ?? {
+      repoId: identity.repoId,
+      dryRun: true,
+      strategy,
+      expiredArchived: 0,
+      duplicatesMerged: 0,
+      decayedArchived: 0,
+      pendingEmbeddingsBackfilled: 0,
+      consolidationCandidates: [],
+      status: "not_initialized",
+    };
   }
 
   /**
@@ -276,44 +304,64 @@ export class MemoryPipelineOrchestrator {
 
   /**
    * Returns comprehensive health, isolation, cache, and embedding diagnostics for active repo.
+   * Read-only: it never creates a database, never migrates one, and writes nothing.
    */
-  public async getStatus(projectPath?: string): Promise<RepoStatusReport> {
+  public async getStatus(projectPath?: string): Promise<RepoStatusReport | NotInitializedStatusReport> {
     const identity = this.repoResolver.resolve(projectPath);
-    this.lastTouchedIdentity = identity;
-    return this.storagePool.withAdapter(identity, (adapter) => {
-      const stats = adapter.getStats();
-      const index = adapter.getEmbeddingIndexState();
-      const notice = indexNotice(index.status);
-      this.hotCache.syncDataVersion(adapter, stats.dataVersion);
-
-      return {
-        repoId: identity.repoId,
-        canonicalRoot: identity.canonicalRoot,
-        dbPath: stats.dbPath,
-        dbSizeBytes: stats.dbSizeBytes,
-        sqliteVecEnabled: stats.sqliteVecEnabled,
-        dataVersion: stats.dataVersion,
-        countsByTier: stats.countsByTier,
-        supersededCount: stats.supersededCount,
-        archivedCount: stats.archivedCount,
-        pendingEmbeddingsCount: stats.pendingEmbeddingsCount,
-        unresolvedConflictsCount: stats.unresolvedConflictsCount,
-        hotCache: this.hotCache.getStats(),
-        embeddingEngine: {
-          configuredMode: this.embeddingProvider.configuredMode,
-          modelId: this.embeddingProvider.modelId,
-          dimensions: this.embeddingProvider.dimensions,
-          runtimeState: this.embeddingProvider.getState(),
-          loadedInRam: this.embeddingProvider.isReady(),
-          indexStatus: index.status,
-          indexDimensions: index.indexDimensions,
-          indexModel: index.indexModel,
-        },
-        ...(notice === undefined ? {} : { notice }),
-      };
-    });
+    const report = this.storagePool.hasDatabase(identity)
+      ? await this.storagePool.withReadOnlyAdapter(identity, (adapter) => {
+          this.lastTouchedIdentity = identity;
+          return adapter.isInitialized() ? this.buildStatusReport(identity, adapter) : null;
+        })
+      : null;
+    if (report) return report;
+    return {
+      status: "not_initialized",
+      repoId: identity.repoId,
+      canonicalRoot: identity.canonicalRoot,
+      dbPath: path.join(this.config.reposDir, identity.repoId, "memory.db"),
+      embeddingEngine: {
+        configuredMode: this.embeddingProvider.configuredMode,
+        modelId: this.embeddingProvider.modelId,
+        dimensions: this.embeddingProvider.dimensions,
+        runtimeState: this.embeddingProvider.getState(),
+        loadedInRam: this.embeddingProvider.isReady(),
+      },
+    };
   }
 
+  private buildStatusReport(identity: ResolvedRepoIdentity, adapter: IMemoryStorageAdapter): RepoStatusReport {
+    const stats = adapter.getStats();
+    const index = adapter.getEmbeddingIndexState();
+    const notice = indexNotice(index.status);
+    const schema = adapter.getSchemaInfo();
+    return {
+      repoId: identity.repoId,
+      canonicalRoot: identity.canonicalRoot,
+      dbPath: stats.dbPath,
+      dbSizeBytes: stats.dbSizeBytes,
+      sqliteVecEnabled: stats.sqliteVecEnabled,
+      dataVersion: stats.dataVersion,
+      countsByTier: stats.countsByTier,
+      supersededCount: stats.supersededCount,
+      archivedCount: stats.archivedCount,
+      pendingEmbeddingsCount: stats.pendingEmbeddingsCount,
+      unresolvedConflictsCount: stats.unresolvedConflictsCount,
+      hotCache: this.hotCache.getStats(),
+      embeddingEngine: {
+        configuredMode: this.embeddingProvider.configuredMode,
+        modelId: this.embeddingProvider.modelId,
+        dimensions: this.embeddingProvider.dimensions,
+        runtimeState: this.embeddingProvider.getState(),
+        loadedInRam: this.embeddingProvider.isReady(),
+        indexStatus: index.status,
+        indexDimensions: index.indexDimensions,
+        indexModel: index.indexModel,
+      },
+      ...(notice === undefined ? {} : { notice }),
+      ...(schema.migrationPending ? { schemaVersion: schema.schemaVersion, migrationPending: true as const } : {}),
+    };
+  }
   /**
    * Builds a bounded record overview for MCP resource `memory://current/overview`.
    */
