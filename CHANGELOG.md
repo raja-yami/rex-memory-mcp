@@ -4,6 +4,8 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 
 - `rex_meta` table recording the embedding model, dimension, and embedding schema version of each database. `memory_status` now reports the stored index in `embeddingEngine.indexStatus` (`ok`, `mismatch_dims`, `mismatch_model`), `indexDimensions`, and `indexModel`. `dimensions` and `modelId` still show the configuration.
@@ -57,6 +59,7 @@ Commit `9e0f5c6`: "feat: initial release of Rex Memory MCP v0.1.0".
 - Hybrid retrieval with BM25 (FTS5) and vectors (`sqlite-vec`), with a lazy ONNX embedding model and a BM25-only fallback.
 - Conflict resolution by content hash, `topic_key`, and `source_authority`.
 
-[Unreleased]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/raja-yami/rex-memory-mcp/compare/9e0f5c6...v0.1.1
 [0.1.0]: https://github.com/raja-yami/rex-memory-mcp/commit/9e0f5c6

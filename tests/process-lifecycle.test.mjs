@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -22,7 +23,9 @@ test("stdin EOF triggers one clean shutdown after a database write", { timeout: 
   send({ id: 1, method: "initialize", params: {
     protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "eof", version: "1" },
   } });
-  assert.equal(JSON.parse((await lines.next()).value).result.serverInfo.version, "0.1.1");
+  // The server reports the package version, so a release bump cannot leave SERVER_VERSION behind.
+  const packageVersion = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+  assert.equal(JSON.parse((await lines.next()).value).result.serverInfo.version, packageVersion);
   send({ method: "notifications/initialized" });
   send({ id: 2, method: "tools/call", params: { name: "memory_store", arguments: { entries: [fact("EOF sentinel")] } } });
   const stored = parseToolJson(JSON.parse((await lines.next()).value).result);
