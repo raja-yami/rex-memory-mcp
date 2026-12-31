@@ -4,15 +4,26 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 ### Added
 
 - Opt-in `REX_ENABLE_2HOP` (`1` or `true`, default `false`, ADR 0004 #8) bounded 2-hop `WITH RECURSIVE` retrieval graph expansion across shared non-hub entities (`degree <= 6`) and `SUPERSEDES`/`CONFLICTS_WITH` memory edges (`+0.06` score bonus `< 0.08`, active memories only). Improves `bm25-only` `test` `R@3` (`0.8718 -> 0.8974`) and `MRR` (`0.8483 -> 0.8590`; `two_hop:test` `MRR` `0.1806 -> 0.2500`) and `hybrid` overall `MRR` (`0.8658 -> 0.8665`) with zero regressions (`Forb@5 = 0`) and bounded latency at 10,000 memories.
-- Opt-in `check_links` parameter on `memory_status` (default `false`, ADR 0004 #4/#6/#7) for read-only stale file-link detection. Reads original-case `file_paths_json` from active, non-expired memories, deduplicates unique paths, walks segments under `canonicalRoot` via `fs.lstatSync` without following symlinks or directory junctions, caps checks at 500 unique paths per call (`linkHealth: { checked, missing, truncated, uncheckedCount }`), and leaves output byte-for-byte unchanged when `check_links` is omitted or `false`.
+- Opt-in `check_links` parameter on `memory_status` (default `false`, ADR 0004 #4/#6/#7) for read-only stale file-link detection. Reads original-case `file_paths_json` from active, non-expired memories, deduplicates unique paths, walks segments under `canonicalRoot` via `fs.lstatSync` (caching intermediate ancestor directories) without following symlinks or directory junctions, caps checks at 500 unique paths per call (and total `fs.lstatSync` calls at `4x` the unique-path limit, up to 2,000 calls by default), marks partial scans with `truncated: true` and `uncheckedCount`, and leaves output byte-for-byte unchanged when `check_links` is omitted or `false`.
 - Optional `tokensIfAll` field on `memory_retrieve` responses when `omittedCount > 0`, reporting the estimated `max_tokens` budget needed to return all candidate memories untrimmed. Reserved inside the `max_tokens` envelope following ADR 0001 and absent when `omittedCount === 0` so untruncated responses stay byte-for-byte unchanged.
+- Phase 2A retrieval benchmark harness in `bench/` (`npm run bench`, `bench/corpus.json` at `corpusVersion: 3` with 78 queries split into 39 `tune` / 39 `test`, `standard` + `hard` subsets including `paraphrase`, `distractor`, `two_hop`, and `case_collision`, latency metrics `avgMs`/`p95Ms`, and symbol-noise metrics), recorded baselines in `bench/baseline.json` for `bm25-only` and `hybrid`, CI regression gates (failing when `test` `recall@5` or `MRR` drops by `> 5%` or `>= 2` queries), and regression tests (`tests/bench-regression.test.mjs`, `tests/tokens-if-all.test.mjs`, `tests/check-links.test.mjs`, `tests/two-hop-retrieval.test.mjs`).
+- ADR 0004 (`docs/decisions/0004-memory-graph-boundary.md`) documenting the accepted Memory Graph vs Code Graph boundary.
 
 ### Changed
 
 - Rebalanced Stage 2 retrieval weights in `src/pipeline/stage6-retrieve.ts` after a 40-config grid search on `bench/` (`corpusVersion: 3`, selected strictly on `tune` and validated on held-out `test`): RRF relevance weight `0.62 -> 0.85`, validity/authority weight `0.23 -> 0.12`, static `procedural`/`semantic` tier boosts `0.12/0.08/0.08 -> 0.02/0.02/0.02`, and topic-diversity penalty `0.15 -> 0.05`. Improves `bm25-only` `test` `R@5` `0.8718 -> 0.8974` and `MRR` `0.7885 -> 0.8483` (`hard:test` `R@5` `0.6429 -> 0.7143`), and improves `hybrid` `test` `MRR` `0.8590 -> 0.8718` with zero regressions and `forbiddenHitsAt5 = 0`.
+- Documented token estimator calibration against the offline `Xenova/all-MiniLM-L6-v2` WordPiece tokenizer and synthetic 10,000-memory load test results in `bench/README.md`.
+- Updated `docs/TRUST-MODEL.md` and `README.md` with `check_links`, `tokensIfAll`, and `REX_ENABLE_2HOP` documentation.
+
+### Notes
+
+- Post-v0.2.0 maintenance commits included prior to Phase 2A: `435f72f` (non-blocking ONNX store test) and `e89f2fc` (agent rule note for `REX_MAX_AUTHORITY`).
+- Database schema version remains `3` (no migration required when upgrading from `0.2.0`). All new options (`check_links`, `REX_ENABLE_2HOP`) are off by default.
 
 ## [0.2.0] - 2026-12-30
 
@@ -69,7 +80,8 @@ Commit `9e0f5c6`: "feat: initial release of Rex Memory MCP v0.1.0".
 - Hybrid retrieval with BM25 (FTS5) and vectors (`sqlite-vec`), with a lazy ONNX embedding model and a BM25-only fallback.
 - Conflict resolution by content hash, `topic_key`, and `source_authority`.
 
-[Unreleased]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/raja-yami/rex-memory-mcp/compare/9e0f5c6...v0.1.1
 [0.1.0]: https://github.com/raja-yami/rex-memory-mcp/commit/9e0f5c6
