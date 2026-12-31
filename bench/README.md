@@ -4,7 +4,7 @@ End-to-end retrieval evaluation harness for Rex Memory MCP. It drives the compil
 
 ## Files
 
-- `corpus.json`: Evaluation corpus (memories across all 4 tiers, conflict resolutions, simulated workspace files, and 68 labeled queries split strictly into `tune` and `test`: 50 `standard` + 18 `hard`).
+- `corpus.json`: Evaluation corpus (`corpusVersion: 3`; memories across all 4 tiers, conflict resolutions, simulated workspace files, and 78 labeled queries split strictly into `tune` and `test`: 50 `standard` + 28 `hard`).
 - `lib.mjs`: Pure corpus validation, metric aggregation, formatting, and regression threshold logic.
 - `run.mjs`: CLI benchmark runner (`npm run bench`).
 - `baseline.json`: Recorded baseline metrics for `bm25-only` (and `hybrid` once verified).
@@ -12,8 +12,8 @@ End-to-end retrieval evaluation harness for Rex Memory MCP. It drives the compil
 ## Splits & Categories
 
 Queries are strictly divided into two disjoint splits:
-- `tune` (34 queries: 25 `standard` + 9 `hard`): used during Phase 2B weight tuning, 2-hop experiments, and calibration.
-- `test` (34 queries: 25 `standard` + 9 `hard`): held-out set enforced by the CI regression gate. Do **not** tune weights directly against `test`.
+- `tune` (39 queries: 25 `standard` + 14 `hard`): used during Phase 2B weight tuning, 2-hop experiments, and calibration.
+- `test` (39 queries: 25 `standard` + 14 `hard`): held-out set enforced by the CI regression gate. Do **not** tune weights directly against `test`.
 
 Each split contains 5 `standard` queries from each category:
 1. `general`: architecture decisions, conventions, bug root-causes, and active working plans.
@@ -24,16 +24,18 @@ Each split contains 5 `standard` queries from each category:
 
 ### Difficulty Subset (`standard` vs `hard`)
 
-Each query carries an optional `difficulty` field (defaults to `"standard"`). The 18 `hard` queries (9 `tune`, 9 `test`) prevent ceiling saturation and include a `hardPattern` tag:
+Each query carries an optional `difficulty` field (defaults to `"standard"`). The 28 `hard` queries (14 `tune`, 14 `test`) prevent ceiling saturation and include a `hardPattern` tag:
 1. `paraphrase` (3 `tune` / 3 `test`): low lexical overlap describing symptoms rather than target mechanism terms.
 2. `distractor` (3 `tune` / 3 `test`): dense clusters of active memories sharing files/symbols with subtle distinguishing details.
-3. `two_hop` (3 `tune` / 3 `test`): queries naming a trigger entity or retired/conflicting memory while the target is linked via an intermediate symbol, `SUPERSEDES` edge, or active `CONFLICTS_WITH` edge.
+3. `two_hop` (6 `tune` / 6 `test`): queries naming a trigger entity or retired/conflicting memory while the target is linked via an intermediate symbol, `SUPERSEDES` edge, or active `CONFLICTS_WITH` edge.
+4. `case_collision` (2 `tune` / 2 `test`): pairs of memories targeting paths/symbols that differ only by letter casing (`README.md` vs `Readme.md`, `Config.ts` vs `config.ts`, `Router.ts` vs `router.ts`, `Metrics.ts` vs `metrics.ts`) to inform entity-lowercasing evaluation (ADR 0004 Decision #7, Task `3.7`).
 
 ## Metrics
 
 - `recall@1`, `recall@3`, `recall@5`: fraction of `expectedKeys` retrieved in the top `k` items, averaged across queries.
 - `MRR`: Mean Reciprocal Rank of the first relevant item returned.
 - `avgTokensUsed`, `p95TokensUsed`: mean and 95th-percentile estimated JSON response size (`tokensUsed`).
+- `avgMs`, `p95Ms`: mean and 95th-percentile end-to-end `memory_retrieve` latency in milliseconds (`performance.now()`). Reported for diagnostics and Phase 2B (`2.8`) gating; **not** enforced by `--check` to avoid flaky failures from CPU jitter.
 - `forbiddenHitsAt5`: count of queries where any superseded/invalidated key appeared in top-5 active results.
 - Corpus symbol entity stats (read directly from the benchmark SQLite DB in read-only mode):
   - `symbolEntitiesPerMemory`: active `(memory_id, entity_id)` symbol links ÷ active memories.
@@ -64,18 +66,62 @@ npm run bench -- --mode bm25-only --update-baseline bench/baseline.json
 
 ### Regression Gate Rule
 
-A `--check` run fails (exit code `1`) when **`recall@5`** or **`MRR`** on the full held-out **`test`** split (`N = 34`, combining `standard` and `hard`) drops by **more than 5%** relative to baseline **OR** by **at least 2 queries** (query-equivalents). Drops confined to `tune` do not fail the gate. When `byDifficulty.hard.test` is present, `--check` also prints an informative (non-gating) `hard:test` comparison line.
+A `--check` run fails (exit code `1`) when **`recall@5`** or **`MRR`** on the full held-out **`test`** split (`N = 39`, combining `standard` and `hard`) drops by **more than 5%** relative to baseline **OR** by **at least 2 queries** (query-equivalents). Drops confined to `tune` do not fail the gate. Latency (`avgMs`, `p95Ms`) is never gated in `--check`. When `byDifficulty.hard.test` is present, `--check` also prints an informative (non-gating) `hard:test` comparison line.
 
 ## Known Limitations & Phase 2B Prerequisites
 
 - Baseline scores (`bm25-only` and `hybrid`) act as an internal **regression guard** on a synthetic, team-authored corpus; they are not a claim of general retrieval quality on real user repositories.
 - The `tune` and `test` splits share the same underlying memory corpus, so tuning adjustments made for `tune` can still influence `test` results through overlapping memories.
-- The `hard:test` (`N = 9`) and `two_hop` (`N = 3` in `test`) subsets are informative only. Before approving 2-hop traversal (`2.8`), `bench/` must be extended with **latency (`ms`)** metrics (`avg`/`p95`), more **`two_hop`** queries, and at least one **case-collision** test case.
+- `corpusVersion: 3` adds `avgMs`/`p95Ms` latency tracking, expands `two_hop` to 12 queries (6 `tune` / 6 `test`), and adds 4 `case_collision` pairs (2 `tune` / 2 `test`). Note that `hard:test` (`N = 14`) remains informative rather than independently gated.
+
+## Token Estimator Calibration (Task 2.6)
+
+Measured offline against the locally cached `Xenova/all-MiniLM-L6-v2` WordPiece tokenizer (`AutoTokenizer` from `@huggingface/transformers`). An LLM BPE tokenizer (`tiktoken` `cl100k_base` / `o200k_base`) is **not** installed locally due to the zero-WASM dependency policy, so these figures compare the zero-dependency heuristic (`estimateTokens`) to WordPiece plus character/word ratios only:
+
+| Sample Group | N | Avg `symbolRatio` | Avg chars/estTok | Avg estTok/word | Avg `est/MiniLM` | Min–Max `est/MiniLM` | Under MiniLM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `memory_prose` (`corpus v3`) | 110 | 0.022 | 3.62 | 2.08 | 1.264 | 0.871–1.684 | 7 / 110 |
+| `file_paths_lists` | 2 | 0.151 | 3.23 | 7.99 | 0.731 | 0.726–0.735 | 2 / 2 |
+| `source_code_ts` | 3 | 0.212 | 3.11 | 3.20 | 0.925 | 0.692–1.067 | 1 / 3 |
+| `json_retrieve_envelopes` | 2 | 0.199 | 2.85 | 8.20 | 0.860 | 0.860–0.860 | 2 / 2 |
+
+All 110 `corpusVersion: 3` memory contents are well inside MiniLM's 256-token window (`maxMiniLmTokens = 52`). `estimateTokens` is conservative on English prose (`1.264×` WordPiece) and lower than WordPiece on delimiter-heavy JSON/path lists (`0.731×`–`0.860×`), because WordPiece splits every `/`, `.`, `_`, `:`, and quote. The heuristic formula is kept unchanged pending any real BPE calibration requirement.
+
+## Bounded 2-Hop Traversal (`REX_ENABLE_2HOP`, Task 2.8) & 10,000-Memory Load Test
+
+Evaluated on `corpusVersion: 3` (78 queries) comparing default `2-hop OFF` (`bench/baseline.json`) against opt-in `REX_ENABLE_2HOP=1` (`WITH RECURSIVE`, max depth 2, entity-anchored seeds `<= 8`, hub suppression `degree <= 6`, fan-out `<= 20`, score bonus `+0.06 < 0.08`, active memories only):
+
+| Mode | Split | N | OFF `R@3` | ON `R@3` | OFF `R@5` | ON `R@5` | OFF `MRR` | ON `MRR` | OFF `AvgTok` | ON `AvgTok` | OFF `AvgMs`/`P95Ms` | ON `AvgMs`/`P95Ms` | `Forb@5` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `bm25-only` | `overall` | 78 | 0.8654 | **0.8910** | 0.8974 | **0.9103** | 0.8565 | **0.8643** | 1167.1 | 1167.0 | 28.39 / 37.98 | 22.78 / 29.53 | 0 / 0 |
+| `bm25-only` | `tune` | 39 | 0.8590 | **0.8846** | 0.8974 | **0.9231** | 0.8648 | **0.8697** | 1173.0 | 1171.3 | 29.50 / 39.45 | 23.23 / 31.54 | 0 / 0 |
+| `bm25-only` | `test` | 39 | 0.8718 | **0.8974** | 0.8974 | 0.8974 | 0.8483 | **0.8590** | 1161.3 | 1162.7 | 27.27 / 36.81 | 22.33 / 28.55 | 0 / 0 |
+| `bm25-only` | `hard:test` | 14 | 0.6429 | **0.7143** | 0.7143 | 0.7143 | 0.5774 | **0.6071** | 1158.6 | 1159.6 | 29.38 / 36.81 | 24.31 / 29.53 | 0 / 0 |
+| `bm25-only` | `two_hop` (all / tune / test) | 12 (6/6) | 0.3333 | **0.5000** | 0.4167 | **0.5000** | 0.2133 (0.2460 / 0.1806) | **0.2639** (**0.2778** / **0.2500**) | 1168.0 | 1168.2 | 28.81 / 35.55 | 23.31 / 27.16 | 0 / 0 |
+| `hybrid` | `overall` | 78 | 0.8846 | 0.8846 | 0.8974 | 0.8974 | 0.8658 | **0.8665** | 1168.4 | 1169.0 | 53.49 / 64.97 | 53.54 / 65.75 | 0 / 0 |
+| `hybrid` | `tune` | 39 | 0.8718 | 0.8718 | 0.8974 | 0.8974 | 0.8598 | **0.8611** | 1168.3 | 1169.0 | 54.16 / 64.97 | 54.49 / 65.75 | 0 / 0 |
+| `hybrid` | `test` | 39 | 0.8974 | 0.8974 | 0.8974 | 0.8974 | 0.8718 | 0.8718 | 1168.4 | 1168.9 | 52.81 / 66.01 | 52.60 / 68.82 | 0 / 0 |
+| `hybrid` | `hard:test` | 14 | 0.7143 | 0.7143 | 0.7143 | 0.7143 | 0.6429 | 0.6429 | 1167.5 | 1167.6 | 55.75 / 66.22 | 57.90 / 71.01 | 0 / 0 |
+| `hybrid` | `two_hop` (all / tune / test) | 12 (6/6) | 0.4167 | 0.4167 | 0.5000 | 0.5000 | 0.2944 (0.2556 / 0.3333) | **0.2986** (**0.2639** / 0.3333) | 1172.3 | 1172.3 | 54.20 / 68.24 | 57.80 / 71.01 | 0 / 0 |
+
+### Synthetic 10,000-Memory Load Test (Tasks 2.7 & 2.8)
+
+Measured in an isolated temporary directory (`10,000` stored memories: `8,500` active + `1,500` superseded via `SUPERSEDES` edges, `54.60 MB` SQLite + FTS5 + 384-dim `sqlite-vec` DB, `850` unique file paths with `400` existing and `450` missing, plus degree-2,000 hub symbols):
+
+| Operation | Config | Runs | `avgMs` | `p50Ms` | `p95Ms` | `AvgTok` | Process RSS | V8 Heap Used | Notes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `memory_retrieve` (`bm25-only`) | `2-hop OFF` | 100 | 129.06 ms | 125.41 ms | 156.66 ms | 1172.7 | 128.90 MB | 23.09 MB | Uncached distinct queries |
+| `memory_retrieve` (`bm25-only`) | `2-hop ON` | 100 | 150.85 ms | 144.62 ms | 186.61 ms | 1172.9 | 137.56 MB | 30.10 MB | `+21.8 ms` avg with degree-2,000 hubs suppressed |
+| `memory_retrieve` (`sqlite-vec` 384d) | `2-hop OFF` | 100 | 191.29 ms | 190.06 ms | 218.47 ms | 1172.9 | 172.38 MB | 24.98 MB | Exact/vec0 384-dim KNN + BM25 + 1-hop |
+| `memory_retrieve` (`sqlite-vec` 384d) | `2-hop ON` | 100 | 204.85 ms | 197.20 ms | 236.86 ms | 1172.8 | 171.36 MB | 29.57 MB | `+13.6 ms` avg, zero token bloat |
+| `memory_status({ check_links: true })` | 500-stat cap | 30 | 171.29 ms | 168.12 ms | 214.15 ms | – | 171.70 MB | 18.69 MB | `checked: 500, missing: 250, truncated: true, uncheckedCount: 350` |
+
+`REX_ENABLE_2HOP` is retained as **opt-in, off by default** (`bench/baseline.json` continues to guard default `REX_ENABLE_2HOP=false`).
 
 ## Adding New Cases
 
 1. Add any live file path to `workspaceFiles` (omit deleted paths for stale-link cases).
 2. Append a memory entry to `memories` with a unique `key`, `tier`, concise English `content` (`<= 180` tokens), and optional `topic_key`, `file_paths`, `symbols`, `tags`, `source_authority`, `session_id`, or `supersedesKeys`.
 3. Optionally add a `conflictResolutions` entry (`keep_winner` or `merge` with `resultKey`).
-4. Append a query to `queries` with a unique `id`, `split` (`"tune"` or `"test"`), `category`, optional `difficulty` (`"standard"` or `"hard"`) and `hardPattern` (`"paraphrase"`, `"distractor"`, or `"two_hop"` when `difficulty` is `"hard"`), `request`, `expectedKeys`, and optional `forbiddenKeys`.
+4. Append a query to `queries` with a unique `id`, `split` (`"tune"` or `"test"`), `category`, optional `difficulty` (`"standard"` or `"hard"`) and `hardPattern` (`"paraphrase"`, `"distractor"`, `"two_hop"`, or `"case_collision"` when `difficulty` is `"hard"`), `request`, `expectedKeys`, and optional `forbiddenKeys`.
 5. Run `npm run bench -- --mode bm25-only` and `npm test` to validate corpus integrity.

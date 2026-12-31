@@ -50,6 +50,7 @@ export async function retrieveMemoriesTwoStage(
     .map((f) => normalizeRelativeFilePath(f, canonicalRoot))
     .filter(Boolean);
 
+  const enableGraph2Hop = query.enableGraph2Hop === true;
   const cacheKey = JSON.stringify({
     q: query.query.trim().toLowerCase(),
     files: normalizedActiveFiles,
@@ -58,6 +59,7 @@ export async function retrieveMemoriesTwoStage(
     hist: Boolean(query.includeHistory),
     sess: query.sessionId ?? null,
     embReady: embeddingProvider.isReady(),
+    ...(enableGraph2Hop ? { hop2: true } : {}),
   });
 
   const cached = hotCache.getQueryResult(adapter, currentDataVersion, cacheKey);
@@ -127,11 +129,29 @@ export async function retrieveMemoriesTwoStage(
   });
 
   const graphIdSet = new Set<string>(graphMemoryIds);
+  const twoHopIdSet = new Set<string>();
+  const hasEntityAnchors =
+    queryEntities.filePaths.length > 0 || queryEntities.symbols.length > 0;
+  if (enableGraph2Hop && hasEntityAnchors) {
+    const seedIds = graphMemoryIds.slice(0, 8);
+    const twoHopIds = adapter.findMemoriesBy2Hop(
+      seedIds,
+      queryEntities.filePaths,
+      queryEntities.symbols,
+      { limit: 20, maxHubDegree: 6 }
+    );
+    for (const id of twoHopIds) {
+      if (!graphIdSet.has(id)) {
+        twoHopIdSet.add(id);
+      }
+    }
+  }
 
   const candidateIds = new Set<string>([
     ...vectorRankMap.keys(),
     ...lexicalRankMap.keys(),
     ...graphIdSet,
+    ...twoHopIdSet,
     ...contextualPinned.map((m) => m.id),
   ]);
 
@@ -156,6 +176,7 @@ export async function retrieveMemoriesTwoStage(
     const vInfo = vectorRankMap.get(rec.id);
     const lInfo = lexicalRankMap.get(rec.id);
     const inGraph = graphIdSet.has(rec.id);
+    const inTwoHopGraph = twoHopIdSet.has(rec.id);
 
     // Normalize RRF + relative score magnitude contribution
     let rrfScore = 0;
@@ -192,13 +213,14 @@ export async function retrieveMemoriesTwoStage(
     if (matchesQueryFile) contextBoost += 0.16;
     if (mentionsQuerySymbol) contextBoost += 0.14;
     else if (inGraph) contextBoost += 0.08;
+    else if (inTwoHopGraph) contextBoost += 0.06;
 
-    // Tier & session alignment boost
+    // Tier & session alignment boost (kept light so relevance dominates tier bias)
     let tierBoost = 0;
     if (rec.tier === "procedural") {
-      tierBoost += touchesActiveFile || rec.filePaths.length === 0 ? 0.12 : 0.08;
+      tierBoost += 0.02;
     } else if (rec.tier === "semantic") {
-      tierBoost += 0.08;
+      tierBoost += 0.02;
     } else if (rec.tier === "working") {
       tierBoost += query.sessionId && rec.sessionId === query.sessionId ? 0.18 : 0.06;
     }
@@ -216,7 +238,7 @@ export async function retrieveMemoriesTwoStage(
     if (rec.conflictFlagged) statusPenalty -= 0.05;
 
     const compositeScore =
-      rrfScore * 0.62 + validityComponent * 0.23 + contextBoost + tierBoost + statusPenalty;
+      rrfScore * 0.85 + validityComponent * 0.12 + contextBoost + tierBoost + statusPenalty;
 
     return {
       record: rec,
@@ -234,7 +256,7 @@ export async function retrieveMemoriesTwoStage(
       if (record.topicKey) {
         const seen = topicSeenCount.get(record.topicKey) ?? 0;
         if (seen > 0 && !query.includeHistory) {
-          adjusted -= seen * 0.15;
+          adjusted -= seen * 0.05;
         }
         topicSeenCount.set(record.topicKey, seen + 1);
       }

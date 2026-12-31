@@ -49,15 +49,38 @@ function responseCost(result: RetrievalResult): number {
   }
 }
 
-export function packWithinTokenBudget(
+function fullResponseCost(
   rankedItems: readonly RetrievedMemoryItem[],
-  envelope: Pick<RetrievalResult, "repoId" | "maxTokens" | "retrievalMode"> & {
-    /** Notice texts to try in order. The first one that fits the budget with the envelope is used. */
-    notices?: readonly string[];
+  base: Pick<RetrievalResult, "repoId" | "maxTokens" | "retrievalMode">,
+  fullNotice: string | undefined
+): number {
+  let needed = base.maxTokens;
+  for (;;) {
+    const payload: RetrievalResult = {
+      ...base,
+      maxTokens: needed,
+      ...(fullNotice === undefined ? {} : { notice: fullNotice }),
+      tokensUsed: needed,
+      omittedCount: 0,
+      cacheHit: false,
+      items: [...rankedItems],
+    };
+    const cost = Math.max(
+      estimateTokens(JSON.stringify(payload)),
+      estimateTokens(JSON.stringify({ ...payload, cacheHit: true }))
+    );
+    if (cost <= needed) return cost;
+    needed = cost;
   }
-): RetrievalResult {
-  const { notices = [], ...base } = envelope;
-  // The notice belongs to the envelope, so it is reserved before any item and never trimmed.
+}
+
+function packAttempt(
+  rankedItems: readonly RetrievedMemoryItem[],
+  base: Pick<RetrievalResult, "repoId" | "maxTokens" | "retrievalMode">,
+  notices: readonly string[],
+  tokensIfAll?: number
+): RetrievalResult | null {
+  // Notices and optional tokensIfAll belong to the envelope, so they are reserved before any item.
   // A notice that does not fit is skipped instead of failing a retrieval that worked before.
   let result!: RetrievalResult;
   for (const notice of [...notices, undefined]) {
@@ -66,13 +89,14 @@ export function packWithinTokenBudget(
       ...(notice === undefined ? {} : { notice }),
       tokensUsed: 0,
       omittedCount: rankedItems.length,
+      ...(tokensIfAll === undefined ? {} : { tokensIfAll }),
       cacheHit: false,
       items: [],
     };
     result.tokensUsed = responseCost(result);
     if (result.tokensUsed <= result.maxTokens) break;
   }
-  if (result.tokensUsed > result.maxTokens) throw new Error("Budget too small for response envelope");
+  if (result.tokensUsed > result.maxTokens) return null;
 
   for (const item of rankedItems) {
     // Keep content, identity and conflict warnings intact. Trim metadata first.
@@ -96,4 +120,20 @@ export function packWithinTokenBudget(
     }
   }
   return result;
+}
+
+export function packWithinTokenBudget(
+  rankedItems: readonly RetrievedMemoryItem[],
+  envelope: Pick<RetrievalResult, "repoId" | "maxTokens" | "retrievalMode"> & {
+    /** Notice texts to try in order. The first one that fits the budget with the envelope is used. */
+    notices?: readonly string[];
+  }
+): RetrievalResult {
+  const { notices = [], ...base } = envelope;
+  const initial = packAttempt(rankedItems, base, notices);
+  if (!initial) throw new Error("Budget too small for response envelope");
+  if (initial.omittedCount === 0) return initial;
+
+  const tokensIfAll = fullResponseCost(rankedItems, base, notices[0]);
+  return packAttempt(rankedItems, base, notices, tokensIfAll) ?? initial;
 }

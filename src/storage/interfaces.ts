@@ -150,6 +150,21 @@ export interface IMemoryStorageAdapter {
   ): string[];
 
   /**
+   * Bounded 2-hop knowledge graph expansion (`WITH RECURSIVE`) across shared non-hub entities
+   * (`memory_entities`) and memory edges (`SUPERSEDES`, `CONFLICTS_WITH`), returning active,
+   * non-expired memory IDs only.
+   */
+  findMemoriesBy2Hop(
+    seedMemoryIds: readonly string[],
+    filePaths: readonly string[],
+    symbols: readonly string[],
+    options?: {
+      limit?: number;
+      maxHubDegree?: number;
+    }
+  ): string[];
+
+  /**
    * Explicitly updates memory status (`superseded`, `archived`, `invalidated`) and logs audit trail.
    */
   transitionStatuses(
@@ -180,6 +195,12 @@ export interface IMemoryStorageAdapter {
   deduplicateActiveMemories(dryRun: boolean): number;
   archiveDecayedEpisodicMemories(cutoffIso: string, maxAccessCount: number, dryRun: boolean): number;
   findEpisodicConsolidationClusters(minClusterSize: number): ConsolidationCandidateCluster[];
+
+  /**
+   * Returns raw original-case `file_paths_json` entries across active, non-expired memories
+   * ordered by `updated_at DESC, id ASC` for read-only link health inspection.
+   */
+  listActiveFilePaths(): string[];
 
   getStats(): StorageStatsSnapshot;
   close(): void;

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "corpusVersion": 2,
-  "description": "Rex Memory MCP Phase 2A evaluation corpus covering 4 memory tiers, 5 mandatory query categories, strict tune/test split (34/34: 50 standard + 18 hard), entity noise terms, stale file links, conflict/supersede chains, paraphrases, close distractors, and 2-hop chains.",
+  "corpusVersion": 3,
+  "description": "Rex Memory MCP Phase 2B evaluation corpus covering 4 memory tiers, 5 mandatory query categories, strict tune/test split (39/39: 50 standard + 28 hard), entity noise terms, stale file links, conflict/supersede chains, paraphrases, close distractors, 12 2-hop chains, and 4 case-collision pairs.",
   "knownNoiseTerms": [
     "LangChain",
     "DevOps",
@@ -43,6 +43,13 @@
     "src/core/monotonic-clock.ts",
     "src/server/ipc-framing.ts",
     "src/core/frame-decoder.ts",
+    "src/storage/backup-snapshot.ts",
+    "src/core/fs-atomic.ts",
+    "src/server/resource-handler.ts",
+    "src/pipeline/overview-builder.ts",
+    "src/config/Config.ts",
+    "src/routing/Router.ts",
+    "src/telemetry/Metrics.ts",
     "src/cli/reindex-cmd.ts",
     "src/cli/warmup-cmd.ts",
     ".github/workflows/ci.yml",
@@ -983,6 +990,198 @@
       "symbols": ["MaxCoreSaturationPreset"],
       "tags": ["onnx", "threads", "warmup"],
       "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.hard.hop7_bridge",
+      "tier": "semantic",
+      "topic_key": "storage.snapshot_delegation",
+      "content": "SnapshotCopyCoordinator in backup-snapshot.ts delegates final destination swap to AtomicTempRename.",
+      "file_paths": ["src/storage/backup-snapshot.ts"],
+      "symbols": ["SnapshotCopyCoordinator", "AtomicTempRename"],
+      "tags": ["backup", "atomic", "bridge"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop7_target",
+      "tier": "episodic",
+      "topic_key": "fs.win32_eperm_rename",
+      "content": "Windows Defender temporarily locked fresh backup files causing EPERM on rename; retry temp-to-final replacement with jittered 50ms backoff.",
+      "file_paths": ["src/core/fs-atomic.ts"],
+      "symbols": ["AtomicTempRename", "EPERM"],
+      "tags": ["windows", "rename", "atomic"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop8_bridge",
+      "tier": "semantic",
+      "topic_key": "mcp.overview_wiring",
+      "content": "OverviewResourceEndpoint serves memory://current/overview by invoking CompactTierProjector.",
+      "file_paths": ["src/server/resource-handler.ts"],
+      "symbols": ["OverviewResourceEndpoint", "CompactTierProjector"],
+      "tags": ["mcp", "resource", "bridge"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop8_target",
+      "tier": "semantic",
+      "topic_key": "overview.tier_row_caps",
+      "content": "Overview projections truncate active snapshots to 8 procedural rules, 10 semantic highlights, and 5 working focus entries to keep resource reads compact.",
+      "file_paths": ["src/pipeline/overview-builder.ts"],
+      "symbols": ["CompactTierProjector"],
+      "tags": ["overview", "limits", "tiers"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop9_old",
+      "tier": "semantic",
+      "content": "KronosCronDaemon ran background TTL sweeps on a fixed 5-minute setInterval timer inside the MCP server process.",
+      "file_paths": ["src/legacy/kronos-scheduler.ts"],
+      "symbols": ["KronosCronDaemon"],
+      "tags": ["legacy", "prune", "scheduler"],
+      "meta": { "staleFiles": ["src/legacy/kronos-scheduler.ts"], "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop9_new",
+      "tier": "semantic",
+      "content": "Replaced periodic background timers with deterministic WriteCounterPruneTrigger maintenance scheduled after every 25 stored entries per open repository.",
+      "file_paths": ["src/pipeline/prune-stage.ts"],
+      "symbols": ["WriteCounterPruneTrigger"],
+      "tags": ["prune", "maintenance", "counter"],
+      "supersedesKeys": ["mem.hard.hop9_old"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop10_old",
+      "tier": "semantic",
+      "content": "CerberusRoleMatrix enforced multi-tenant RBAC checks and threw ERR_CERBERUS_DENIED for unprivileged agent sessions.",
+      "file_paths": ["src/legacy/cerberus-acl.ts"],
+      "symbols": ["CerberusRoleMatrix", "ERR_CERBERUS_DENIED"],
+      "tags": ["legacy", "security", "rbac"],
+      "meta": { "staleFiles": ["src/legacy/cerberus-acl.ts"], "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop10_new",
+      "tier": "semantic",
+      "content": "SingleClientTrustBoundary scopes one local trusted MCP client using optional REX_ALLOWED_ROOTS and REX_MAX_AUTHORITY guardrails instead of multi-user role matrices.",
+      "file_paths": ["src/config/roots-guard.ts", "src/config/authority-policy.ts"],
+      "symbols": ["SingleClientTrustBoundary"],
+      "tags": ["security", "trust", "local-first"],
+      "supersedesKeys": ["mem.hard.hop10_old"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop11_winner",
+      "tier": "procedural",
+      "topic_key": "sqlite.synchronous_durability",
+      "content": "Maintain PRAGMA synchronous = NORMAL in WAL mode so committed transactions survive application crashes without fsync stalling every batch.",
+      "file_paths": ["src/storage/sqlite-adapter.ts"],
+      "symbols": ["configureDurabilityPragma"],
+      "tags": ["sqlite", "wal", "durability"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop11_flagged",
+      "tier": "procedural",
+      "topic_key": "sqlite.synchronous_durability",
+      "content": "Toggle UnsafeSyncOffMode during snapshot imports to skip OS flush barriers for faster writes.",
+      "file_paths": ["src/storage/backup-snapshot.ts"],
+      "symbols": ["UnsafeSyncOffMode"],
+      "tags": ["sqlite", "backup", "durability"],
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.hard.hop12_winner",
+      "tier": "procedural",
+      "topic_key": "security.symlink_escape_policy",
+      "content": "Inspect candidate paths with lstatSync without following symlinks and reject any entry whose resolved target escapes canonicalRoot.",
+      "file_paths": ["src/config/roots-guard.ts"],
+      "symbols": ["assertNoSymlinkEscape"],
+      "tags": ["security", "symlink", "links"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop12_flagged",
+      "tier": "procedural",
+      "topic_key": "security.symlink_escape_policy",
+      "content": "Enable FollowExternalSymlinkFlag so resource handlers can read linked docs outside the repository root.",
+      "file_paths": ["src/server/resource-handler.ts"],
+      "symbols": ["FollowExternalSymlinkFlag"],
+      "tags": ["security", "symlink", "resource"],
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.hard.case1_upper",
+      "tier": "semantic",
+      "content": "README.md uses full GitHub HTTPS URLs for npm registry visitors so package documentation links never break outside the repo.",
+      "file_paths": ["README.md"],
+      "symbols": ["RenderNpmBadge"],
+      "tags": ["docs", "case-collision", "npm"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.case1_mixed",
+      "tier": "semantic",
+      "content": "Readme.md uses relative local sandbox anchors exclusively for offline preview tooling and skips external registry badges.",
+      "file_paths": ["Readme.md"],
+      "symbols": ["renderNpmBadge"],
+      "tags": ["docs", "case-collision", "sandbox"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.case2_upper",
+      "tier": "semantic",
+      "content": "src/config/Config.ts exports uppercase ConfigLoader schema defaults for legacy CLI startup flags.",
+      "file_paths": ["src/config/Config.ts"],
+      "symbols": ["ConfigLoader", "ParseEnvFlag"],
+      "tags": ["config", "case-collision", "cli"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.case2_lower",
+      "tier": "semantic",
+      "content": "src/config/config.ts exports lowercase configLoader runtime overrides validating strict environment enums at boot.",
+      "file_paths": ["src/config/config.ts"],
+      "symbols": ["configLoader", "parseEnvFlag"],
+      "tags": ["config", "case-collision", "runtime"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.case3_upper",
+      "tier": "semantic",
+      "content": "src/routing/Router.ts exports legacy Router class registering HTTP diagnostic endpoints for local debugging.",
+      "file_paths": ["src/routing/Router.ts"],
+      "symbols": ["Router", "DispatchTool"],
+      "tags": ["routing", "case-collision", "legacy"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.case3_lower",
+      "tier": "semantic",
+      "content": "src/routing/router.ts exports lowercase router factory dispatching MCP stdio tool handlers with Zod validation.",
+      "file_paths": ["src/routing/router.ts"],
+      "symbols": ["router", "dispatchTool"],
+      "tags": ["routing", "case-collision", "stdio"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.case4_upper",
+      "tier": "semantic",
+      "content": "src/telemetry/Metrics.ts exports class MetricsCollector buffering Prometheus histogram buckets in memory.",
+      "file_paths": ["src/telemetry/Metrics.ts"],
+      "symbols": ["MetricsCollector", "RecordCounter"],
+      "tags": ["telemetry", "case-collision", "prometheus"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.case4_lower",
+      "tier": "semantic",
+      "content": "src/telemetry/metrics.ts exports local metricsCollector opt-in session counters that never emit network telemetry.",
+      "file_paths": ["src/telemetry/metrics.ts"],
+      "symbols": ["metricsCollector", "recordCounter"],
+      "tags": ["telemetry", "case-collision", "local"],
+      "source_authority": "user_explicit"
     }
   ],
   "conflictResolutions": [
@@ -1526,6 +1725,98 @@
       "hardPattern": "two_hop",
       "request": { "query": "Approved policy overriding MaxCoreSaturationPreset during warmup", "active_files": ["src/cli/warmup-cmd.ts"], "max_tokens": 1200 },
       "expectedKeys": ["mem.hard.hop6_winner"]
+    },
+    {
+      "id": "q69",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "SnapshotCopyCoordinator Windows Defender lock error during backup swap", "active_files": ["src/storage/backup-snapshot.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop7_target"]
+    },
+    {
+      "id": "q70",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "OverviewResourceEndpoint maximum row limits per tier in snapshot payload", "active_files": ["src/server/resource-handler.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop8_target"]
+    },
+    {
+      "id": "q71",
+      "split": "tune",
+      "category": "conflict_supersede",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "What replaced KronosCronDaemon for background maintenance scheduling?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop9_new"],
+      "forbiddenKeys": ["mem.hard.hop9_old"]
+    },
+    {
+      "id": "q72",
+      "split": "test",
+      "category": "conflict_supersede",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "Current trust architecture after retiring CerberusRoleMatrix and ERR_CERBERUS_DENIED", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop10_new"],
+      "forbiddenKeys": ["mem.hard.hop10_old"]
+    },
+    {
+      "id": "q73",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "Durability requirement overriding UnsafeSyncOffMode during snapshot imports", "active_files": ["src/storage/backup-snapshot.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop11_winner"]
+    },
+    {
+      "id": "q74",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "Containment rule forbidding FollowExternalSymlinkFlag in resource handlers", "active_files": ["src/server/resource-handler.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop12_winner"]
+    },
+    {
+      "id": "q75",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "case_collision",
+      "request": { "query": "README.md RenderNpmBadge link format for npm registry", "active_files": ["README.md"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.case1_upper"]
+    },
+    {
+      "id": "q76",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "case_collision",
+      "request": { "query": "src/config/Config.ts ConfigLoader ParseEnvFlag startup defaults", "active_files": ["src/config/Config.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.case2_upper"]
+    },
+    {
+      "id": "q77",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "case_collision",
+      "request": { "query": "src/routing/Router.ts Router DispatchTool HTTP debugging", "active_files": ["src/routing/Router.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.case3_upper"]
+    },
+    {
+      "id": "q78",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "case_collision",
+      "request": { "query": "src/telemetry/Metrics.ts MetricsCollector RecordCounter Prometheus buckets", "active_files": ["src/telemetry/Metrics.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.case4_upper"]
     }
   ]
 }
