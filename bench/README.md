@@ -66,6 +66,12 @@ npm run bench -- --mode bm25-only --update-baseline bench/baseline.json
 
 A `--check` run fails (exit code `1`) when **`recall@5`** or **`MRR`** on the full held-out **`test`** split (`N = 34`, combining `standard` and `hard`) drops by **more than 5%** relative to baseline **OR** by **at least 2 queries** (query-equivalents). Drops confined to `tune` do not fail the gate. When `byDifficulty.hard.test` is present, `--check` also prints an informative (non-gating) `hard:test` comparison line.
 
+## Known Limitations & Phase 2B Prerequisites
+
+- Baseline scores (`bm25-only` and `hybrid`) act as an internal **regression guard** on a synthetic, team-authored corpus; they are not a claim of general retrieval quality on real user repositories.
+- The `tune` and `test` splits share the same underlying memory corpus, so tuning adjustments made for `tune` can still influence `test` results through overlapping memories.
+- The `hard:test` (`N = 9`) and `two_hop` (`N = 3` in `test`) subsets are informative only. Before approving 2-hop traversal (`2.8`), `bench/` must be extended with **latency (`ms`)** metrics (`avg`/`p95`), more **`two_hop`** queries, and at least one **case-collision** test case.
+
 ## Adding New Cases
 
 1. Add any live file path to `workspaceFiles` (omit deleted paths for stale-link cases).

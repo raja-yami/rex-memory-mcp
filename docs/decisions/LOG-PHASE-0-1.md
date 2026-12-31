@@ -1,6 +1,16 @@
 # Log Keputusan Fase 0 sampai 1 (arsip)
 
-Arsip entri Log Keputusan (bagian 3.5 `Plan-Development-Rex.md`) bertanggal 2026-12-30, mencakup Fase 0, Fase 1, dan rilis v0.2.0. Entri dipindahkan apa adanya pada 2026-12-31. Log aktif ada di `Plan-Development-Rex.md`.
+## Summary (English)
+
+This file is a historical archive of Phase 0–1 working decision entries (originally written in Indonesian on `2026-12-30`).
+Key still-relevant decisions include:
+- Temporarily separating the failing dimension test (`tests/pending/`) until Phase 1 (`1.2`–`1.3`) fixed it, and skipping VerdictGate pre-commit hooks.
+- Documented ADRs `0001`–`0003`: mismatch `notice` field, read-only `memory_status` / `dry_run` path (`immutable=1` without `-wal`/`-shm`), and rejecting excess `source_authority` under `REX_MAX_AUTHORITY` (including capping/rejecting `merge` entries in `1.14`–`1.15`).
+- `memory_retrieve` annotated as `readOnlyHint: false` (`1.9`); `--reindex` kept CLI-only; CI matrix running on 3 OSes × Node 22/24/26.
+- Release `v0.2.0` tagged at `8b19bee`, followed by two direct post-release commits on `main` (`435f72f` deterministic ONNX non-blocking test + 10 s timeout, and `e89f2fc` agent rule guidance for `source_authority`).
+- All references below to `Plan-Development-Rex.md` point to a private local planning file (gitignored, not part of this repository).
+
+Arsip entri Log Keputusan (bagian 3.5 `Plan-Development-Rex.md`, *private local planning file — gitignored, not part of this repository*) bertanggal 2026-12-30, mencakup Fase 0, Fase 1, dan rilis v0.2.0. Entri dipindahkan apa adanya pada 2026-12-31. Log aktif ada di `Plan-Development-Rex.md` (lokal/gitignored).
 
 | Tanggal | Jenis | Gerbang atau aturan | Keputusan User | Risiko yang disebutkan |
 |---|---|---|---|---|
