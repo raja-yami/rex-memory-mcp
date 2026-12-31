@@ -305,10 +305,54 @@ export interface ImportMemoriesResult {
   ok: boolean;
   repoId: string;
   sourceRepoId: string | null;
+  remappedRepoId: boolean;
   mode: ImportMode;
   imported: number;
   skipped: number;
   errors: ImportLineError[];
+}
+
+export interface DiscoveredRepoDatabase {
+  repoId: string;
+  slug: string;
+  dbPath: string;
+  dbSizeBytes: number;
+  schemaVersion: number;
+  activeMemories: number;
+  totalMemories: number;
+  latestUpdatedAt: string | null;
+}
+
+export interface RepoIdMappingProposal {
+  fromRepoId: string;
+  toRepoId: string;
+  slugMatch: boolean;
+  matchingFilesCount: number;
+  checkedFilesCount: number;
+  activeMemories: number;
+  totalMemories: number;
+  score: number;
+}
+
+export interface RepoIdMappingPlan {
+  target: {
+    repoId: string;
+    slug: string;
+    canonicalRoot: string;
+    hasDatabase: boolean;
+  };
+  databases: DiscoveredRepoDatabase[];
+  proposals: RepoIdMappingProposal[];
+}
+
+export interface ApplyRepoIdMappingResult {
+  ok: boolean;
+  fromRepoId: string;
+  toRepoId: string;
+  mode: ImportMode;
+  imported: number;
+  skipped: number;
+  sourceDeleted: boolean;
 }
 
 export interface RepoStatusReport {

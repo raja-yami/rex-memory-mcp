@@ -59,6 +59,11 @@ async function main(): Promise<void> {
     process.exitCode = await runImport(config, process.argv.slice(2));
     return;
   }
+
+  if (args.has("--map-repos")) {
+    process.exitCode = await runMapRepos(config, process.argv.slice(2));
+    return;
+  }
   const orchestrator = new MemoryPipelineOrchestrator(config);
   const mcpServer = createRexMcpServer(orchestrator);
   const transport = new StdioServerTransport();
@@ -190,6 +195,8 @@ async function runImport(config: RexConfig, argv: string[]): Promise<number> {
   let importPath: string | undefined;
   let projectPath: string | undefined;
   let mode: ImportMode = "merge";
+  let allowRepoRemap = false;
+  let fromRepoId: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -212,6 +219,12 @@ async function runImport(config: RexConfig, argv: string[]): Promise<number> {
         return fail("--mode must be 'merge' or 'replace'.");
       }
       mode = next;
+    } else if (arg === "--allow-repo-remap") {
+      allowRepoRemap = true;
+    } else if (arg === "--from-repo") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--from-repo needs a source repo_id.");
+      fromRepoId = next;
     } else {
       return fail(`Unknown option '${arg}' for --import.`);
     }
@@ -237,6 +250,8 @@ async function runImport(config: RexConfig, argv: string[]): Promise<number> {
       jsonlContent,
       projectPath,
       mode,
+      allowRepoRemap,
+      fromRepoId,
     });
     process.stdout.write(JSON.stringify(result) + "\n");
     if (!result.ok) {
@@ -246,6 +261,71 @@ async function runImport(config: RexConfig, argv: string[]): Promise<number> {
       return 1;
     }
     return 0;
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  } finally {
+    await orchestrator.shutdown();
+  }
+}
+
+async function runMapRepos(config: RexConfig, argv: string[]): Promise<number> {
+  const fail = (message: string): number => {
+    process.stderr.write(`[rex-memory] Repo mapping failed: ${message}\n`);
+    return 1;
+  };
+
+  let projectPath: string | undefined;
+  let fromRepoId: string | undefined;
+  let mode: ImportMode = "merge";
+  let confirm = false;
+  let deleteSource = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--map-repos") continue;
+    if (arg === "--project") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--project needs a path.");
+      projectPath = next;
+    } else if (arg === "--from") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--from needs a source repo_id.");
+      fromRepoId = next;
+    } else if (arg === "--mode") {
+      const next = argv[++i]?.trim().toLowerCase();
+      if (next !== "merge" && next !== "replace") {
+        return fail("--mode must be 'merge' or 'replace'.");
+      }
+      mode = next;
+    } else if (arg === "--confirm") {
+      confirm = true;
+    } else if (arg === "--delete-source") {
+      deleteSource = true;
+    } else {
+      return fail(`Unknown option '${arg}' for --map-repos.`);
+    }
+  }
+
+  const orchestrator = new MemoryPipelineOrchestrator(config);
+  try {
+    if (!fromRepoId) {
+      if (deleteSource) {
+        return fail("--delete-source requires --from <old_repo_id> and --confirm.");
+      }
+      const plan = orchestrator.planRepoIdMapping(projectPath);
+      process.stdout.write(JSON.stringify(plan, null, 2) + "\n");
+      return 0;
+    }
+
+    const applied = await orchestrator.applyRepoIdMapping({
+      fromRepoId,
+      projectPath,
+      mode,
+      confirm,
+      deleteSource,
+    });
+    process.stdout.write(JSON.stringify(applied, null, 2) + "\n");
+    return applied.ok ? 0 : 1;
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
   } finally {
@@ -263,7 +343,8 @@ function printHelpToStderr(): void {
       "  npx rex-memory-mcp --warmup   Pre-download and verify local quantized ONNX embedding model",
       "  npx rex-memory-mcp --reindex  Rebuild the vector index with the configured model (add --project <path>; default: current directory)",
       "  npx rex-memory-mcp --export   Export repository memories read-only (--format jsonl|markdown, optional --project <path> --out <file>)",
-      "  npx rex-memory-mcp --import   Import memories from a JSONL export (--import <file> [--mode merge|replace] [--project <path>])",
+      "  npx rex-memory-mcp --import   Import memories from a JSONL export (--import <file> [--mode merge|replace] [--from-repo <id>|--allow-repo-remap])",
+      "  npx rex-memory-mcp --map-repos List DBs & propose legacy->new repo_id mappings (add --from <old_id> --confirm to merge safely)",
       "  npx rex-memory-mcp --version  Print version",
       "  npx rex-memory-mcp --help     Show this help message",
       "",

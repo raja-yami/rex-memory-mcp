@@ -1,6 +1,10 @@
 import { AUTHORITY_RANK, type MemoryInputEntry, type SourceAuthority } from "../types/memory.js";
 
-export type RexErrorCode = "AUTHORITY_EXCEEDS_LIMIT" | "PROJECT_PATH_NOT_ALLOWED";
+export type RexErrorCode =
+  | "AUTHORITY_EXCEEDS_LIMIT"
+  | "PROJECT_PATH_NOT_ALLOWED"
+  | "REPO_ID_MISMATCH"
+  | "CONFIRMATION_REQUIRED";
 
 /** Error with a fixed, machine-readable code. The code is also the prefix of the message. */
 export class RexError extends Error {

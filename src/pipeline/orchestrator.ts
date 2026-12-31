@@ -6,7 +6,17 @@ import { checkLinkHealth } from "../core/link-checker.js";
 import { logger } from "../core/logger.js";
 import { formatRepositoryExport } from "../core/memory-export.js";
 import { parseAndValidateImportJsonl } from "../core/memory-import.js";
-import { assertAuthorityWithinLimit, assertMergeSourcesWithinLimit, capAuthority } from "../core/trust.js";
+import {
+  buildRepoMappingPlan,
+  exportLegacyRepoToJsonl,
+  isValidRepoIdName,
+} from "../core/repo-mapper.js";
+import {
+  assertAuthorityWithinLimit,
+  assertMergeSourcesWithinLimit,
+  capAuthority,
+  RexError,
+} from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
 import type { IEmbeddingProvider } from "../embeddings/interface.js";
@@ -15,6 +25,7 @@ import { HotMemoryCache } from "../storage/hot-cache.js";
 import type { IMemoryStorageAdapter, IStoragePool } from "../storage/interfaces.js";
 import { SqliteStoragePool } from "../storage/sqlite/storage-pool.js";
 import type {
+  ApplyRepoIdMappingResult,
   ClassifiedMemoryCandidate,
   ExportFormat,
   ImportMemoriesResult,
@@ -25,6 +36,7 @@ import type {
   PruneResult,
   PruneStrategy,
   ReindexResult,
+  RepoIdMappingPlan,
   RepositoryExportSnapshot,
   NotInitializedStatusReport,
   RepoStatusReport,
@@ -360,12 +372,15 @@ export class MemoryPipelineOrchestrator {
 
   /**
    * Validates and atomically imports a JSONL export payload into one repository (`merge` or `replace`).
-   * Enforces `REX_ALLOWED_ROOTS` and `REX_MAX_AUTHORITY`. If any line fails validation, zero writes occur.
+   * Enforces `REX_ALLOWED_ROOTS`, `REX_MAX_AUTHORITY`, and cross-`repo_id` confirmation (`fromRepoId` or `allowRepoRemap`).
+   * If any line fails validation or repo_id mismatches without explicit confirmation, zero writes occur.
    */
   public async importMemories(params: {
     jsonlContent: string;
     projectPath?: string;
     mode?: ImportMode;
+    allowRepoRemap?: boolean;
+    fromRepoId?: string;
   }): Promise<ImportMemoriesResult> {
     const mode: ImportMode = params.mode ?? "merge";
     const identity = this.repoResolver.resolve(params.projectPath);
@@ -376,11 +391,44 @@ export class MemoryPipelineOrchestrator {
         ok: false,
         repoId: identity.repoId,
         sourceRepoId: parsed.sourceRepoId,
+        remappedRepoId: false,
         mode,
         imported: 0,
         skipped: 0,
         errors: parsed.errors,
       };
+    }
+
+    const sourceRepoIds = new Set<string>();
+    if (parsed.sourceRepoId) sourceRepoIds.add(parsed.sourceRepoId);
+    for (const mem of parsed.memories) {
+      if (mem.repoId) sourceRepoIds.add(mem.repoId);
+    }
+
+    const expectedFrom = params.fromRepoId?.trim();
+    if (expectedFrom) {
+      for (const srcId of sourceRepoIds) {
+        if (srcId !== expectedFrom) {
+          throw new RexError(
+            "REPO_ID_MISMATCH",
+            `Export file carries source repo_id '${srcId}', which does not match --from-repo '${expectedFrom}' (target repo_id '${identity.repoId}'). Nothing was imported.`
+          );
+        }
+      }
+    }
+
+    let remappedRepoId = false;
+    for (const srcId of sourceRepoIds) {
+      if (srcId !== identity.repoId) {
+        remappedRepoId = true;
+        const confirmed = params.allowRepoRemap === true || expectedFrom === srcId;
+        if (!confirmed) {
+          throw new RexError(
+            "REPO_ID_MISMATCH",
+            `Export file comes from repo_id '${srcId}', whereas target project '${identity.canonicalRoot}' resolves to repo_id '${identity.repoId}'. Refusing cross-repository import by default. Pass --from-repo ${srcId} or --allow-repo-remap to confirm remapping. Nothing was imported.`
+          );
+        }
+      }
     }
 
     assertAuthorityWithinLimit(
@@ -407,10 +455,79 @@ export class MemoryPipelineOrchestrator {
       ok: true,
       repoId: identity.repoId,
       sourceRepoId: parsed.sourceRepoId,
+      remappedRepoId,
       mode,
       imported: outcome.imported,
       skipped: outcome.skipped,
       errors: [],
+    };
+  }
+
+  /**
+   * Read-only discovery of existing databases in `REX_MEMORY_DIR/repos` and proposed old -> new
+   * `repo_id` matches for a moved or re-cloned project. Never writes or migrates any database.
+   */
+  public planRepoIdMapping(projectPath?: string): RepoIdMappingPlan {
+    const identity = this.repoResolver.resolve(projectPath);
+    return buildRepoMappingPlan(
+      this.config.reposDir,
+      identity,
+      this.storagePool.hasDatabase(identity)
+    );
+  }
+
+  /**
+   * Merges (or replaces) memories from an existing legacy `fromRepoId` database into the target
+   * project's resolved `repoId`. Requires explicit `confirm: true` (R4) and never deletes the
+   * source database unless `deleteSource: true` is also explicitly confirmed.
+   */
+  public async applyRepoIdMapping(params: {
+    fromRepoId: string;
+    projectPath?: string;
+    mode?: ImportMode;
+    confirm: boolean;
+    deleteSource?: boolean;
+  }): Promise<ApplyRepoIdMappingResult> {
+    if (params.confirm !== true) {
+      throw new RexError(
+        "CONFIRMATION_REQUIRED",
+        "Merging or deleting a legacy repo_id requires explicit confirmation (--confirm). Nothing was changed."
+      );
+    }
+
+    const identity = this.repoResolver.resolve(params.projectPath);
+    const fromRepoId = params.fromRepoId.trim();
+    if (!isValidRepoIdName(fromRepoId)) {
+      throw new Error(`Invalid source repo_id '${params.fromRepoId}'.`);
+    }
+    if (fromRepoId === identity.repoId) {
+      throw new Error(`Source repo_id '${fromRepoId}' is already the active repo_id for '${identity.canonicalRoot}'.`);
+    }
+
+    const jsonlContent = exportLegacyRepoToJsonl(this.config, fromRepoId);
+    const mode: ImportMode = params.mode ?? "merge";
+    const imported = await this.importMemories({
+      jsonlContent,
+      projectPath: params.projectPath,
+      mode,
+      fromRepoId,
+    });
+
+    let sourceDeleted = false;
+    if (params.deleteSource === true && imported.ok) {
+      const sourceDir = path.join(this.config.reposDir, fromRepoId);
+      fs.rmSync(sourceDir, { recursive: true, force: true });
+      sourceDeleted = true;
+    }
+
+    return {
+      ok: imported.ok,
+      fromRepoId,
+      toRepoId: identity.repoId,
+      mode,
+      imported: imported.imported,
+      skipped: imported.skipped,
+      sourceDeleted,
     };
   }
 
