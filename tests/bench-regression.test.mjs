@@ -84,12 +84,13 @@ test("Evaluation corpus meets Phase 2A schema, split, tier, category, noise, and
   const errors = validateCorpus(corpus);
   assert.deepEqual(errors, []);
 
-  assert.equal(corpus.queries.length, 68);
+  assert.equal(corpus.corpusVersion, 3);
+  assert.equal(corpus.queries.length, 78);
 
   const tuneIds = new Set(corpus.queries.filter((q) => q.split === "tune").map((q) => q.id));
   const testIds = new Set(corpus.queries.filter((q) => q.split === "test").map((q) => q.id));
-  assert.equal(tuneIds.size, 34);
-  assert.equal(testIds.size, 34);
+  assert.equal(tuneIds.size, 39);
+  assert.equal(testIds.size, 39);
   for (const id of tuneIds) {
     assert.equal(testIds.has(id), false, `Query '${id}' must not belong to both tune and test splits`);
   }
@@ -102,7 +103,7 @@ test("Evaluation corpus meets Phase 2A schema, split, tier, category, noise, and
   const standardQueries = corpus.queries.filter((q) => (q.difficulty ?? "standard") === "standard");
   const hardQueries = corpus.queries.filter((q) => q.difficulty === "hard");
   assert.equal(standardQueries.length, 50);
-  assert.equal(hardQueries.length, 18);
+  assert.equal(hardQueries.length, 28);
 
   for (const category of VALID_CATEGORIES) {
     const tuneCount = standardQueries.filter((q) => q.split === "tune" && q.category === category).length;
@@ -111,11 +112,17 @@ test("Evaluation corpus meets Phase 2A schema, split, tier, category, noise, and
     assert.equal(testCount, 5, `Expected 5 standard test queries in category '${category}'`);
   }
 
+  const expectedHardCounts = {
+    paraphrase: 3,
+    distractor: 3,
+    two_hop: 6,
+    case_collision: 2,
+  };
   for (const pattern of VALID_HARD_PATTERNS) {
     const tuneCount = hardQueries.filter((q) => q.split === "tune" && q.hardPattern === pattern).length;
     const testCount = hardQueries.filter((q) => q.split === "test" && q.hardPattern === pattern).length;
-    assert.equal(tuneCount, 3, `Expected 3 hard tune queries for pattern '${pattern}'`);
-    assert.equal(testCount, 3, `Expected 3 hard test queries for pattern '${pattern}'`);
+    assert.equal(tuneCount, expectedHardCounts[pattern], `Expected ${expectedHardCounts[pattern]} hard tune queries for pattern '${pattern}'`);
+    assert.equal(testCount, expectedHardCounts[pattern], `Expected ${expectedHardCounts[pattern]} hard test queries for pattern '${pattern}'`);
   }
 
   for (const noiseTerm of ["LangChain", "DevOps", "WebSocket", "OpenAI", "CircleCI"]) {
@@ -147,17 +154,21 @@ test("Evaluation corpus meets Phase 2A schema, split, tier, category, noise, and
 test("Baseline file records verified bm25-only and hybrid schemas", () => {
   const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, "utf8"));
   assert.equal(baseline.schemaVersion, 1);
-  assert.equal(baseline.corpusVersion, 2);
+  assert.equal(baseline.corpusVersion, 3);
   for (const mode of ["bm25-only", "hybrid"]) {
     const entry = baseline.modes[mode];
     assert.equal(entry?.status, "verified", `${mode} baseline must be verified`);
-    assert.equal(entry?.splits?.overall?.queryCount, 68);
-    assert.equal(entry?.splits?.tune?.queryCount, 34);
-    assert.equal(entry?.splits?.test?.queryCount, 34);
+    assert.equal(entry?.splits?.overall?.queryCount, 78);
+    assert.equal(entry?.splits?.tune?.queryCount, 39);
+    assert.equal(entry?.splits?.test?.queryCount, 39);
     assert.equal(entry?.byDifficulty?.standard?.overall?.queryCount, 50);
-    assert.equal(entry?.byDifficulty?.hard?.overall?.queryCount, 18);
-    assert.equal(entry?.byDifficulty?.hard?.tune?.queryCount, 9);
-    assert.equal(entry?.byDifficulty?.hard?.test?.queryCount, 9);
+    assert.equal(entry?.byDifficulty?.hard?.overall?.queryCount, 28);
+    assert.equal(entry?.byDifficulty?.hard?.tune?.queryCount, 14);
+    assert.equal(entry?.byDifficulty?.hard?.test?.queryCount, 14);
+    assert.equal(entry?.byDifficulty?.hard?.byPattern?.two_hop?.overall?.queryCount, 12);
+    assert.equal(entry?.byDifficulty?.hard?.byPattern?.case_collision?.overall?.queryCount, 4);
+    assert.ok(entry?.splits?.overall?.avgMs > 0, `${mode} baseline must record avgMs`);
+    assert.ok(entry?.splits?.overall?.p95Ms >= entry?.splits?.overall?.avgMs, `${mode} p95Ms must be >= avgMs`);
     assert.ok(entry?.corpusStats?.symbolEntitiesPerMemory > 0);
     assert.ok(entry?.corpusStats?.autoExtractedSymbolsPerMemory > 0);
     assert.ok(entry?.corpusStats?.knownNoiseSymbolsPerMemory > 0);
@@ -218,14 +229,15 @@ test("Metric computation computes exact recall@k, MRR, average tokens, p95 token
   const q2 = { id: "b", split: "test", category: "general", expectedKeys: ["k3"], forbiddenKeys: ["old"] };
   const q3 = { id: "c", split: "test", category: "general", expectedKeys: ["k4"] };
 
-  const r1 = evaluateQueryResult(q1, ["x", "k1", "y", "k2", "bad"], 100);
-  const r2 = evaluateQueryResult(q2, ["k3", "z"], 200);
-  const r3 = evaluateQueryResult(q3, ["m1", "m2", "m3", "m4", "m5", "k4"], 400);
+  const r1 = evaluateQueryResult(q1, ["x", "k1", "y", "k2", "bad"], 100, 12.5);
+  const r2 = evaluateQueryResult(q2, ["k3", "z"], 200, 4.25);
+  const r3 = evaluateQueryResult(q3, ["m1", "m2", "m3", "m4", "m5", "k4"], 400, 28.75);
 
   assert.equal(r1.recallAt1, 0);
   assert.equal(r1.recallAt3, 0.5);
   assert.equal(r1.recallAt5, 1);
   assert.equal(r1.reciprocalRank, 0.5);
+  assert.equal(r1.latencyMs, 12.5);
   assert.equal(r1.forbiddenHitAt5, true);
 
   assert.equal(r2.recallAt1, 1);
@@ -242,6 +254,8 @@ test("Metric computation computes exact recall@k, MRR, average tokens, p95 token
   assert.equal(agg.recallAt5, 0.666667);
   assert.equal(agg.avgTokensUsed, 233.33);
   assert.equal(agg.p95TokensUsed, 400);
+  assert.equal(agg.avgMs, 15.17);
+  assert.equal(agg.p95Ms, 28.75);
   assert.equal(agg.forbiddenHitsAt5, 1);
 });
 

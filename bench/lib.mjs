@@ -9,7 +9,7 @@ export const VALID_CATEGORIES = [
 ];
 export const VALID_MODES = ["bm25-only", "hybrid"];
 export const VALID_DIFFICULTIES = ["standard", "hard"];
-export const VALID_HARD_PATTERNS = ["paraphrase", "distractor", "two_hop"];
+export const VALID_HARD_PATTERNS = ["paraphrase", "distractor", "two_hop", "case_collision"];
 
 export const REGRESSION_MAX_REL_DROP = 0.05;
 export const REGRESSION_MIN_QUERY_DROP = 2;
@@ -132,7 +132,7 @@ export function validateCorpus(corpus) {
   return errors;
 }
 
-export function evaluateQueryResult(query, returnedKeys, tokensUsed) {
+export function evaluateQueryResult(query, returnedKeys, tokensUsed, latencyMs = 0) {
   const expectedSet = new Set(query.expectedKeys);
   const forbiddenSet = new Set(query.forbiddenKeys ?? []);
   const top1 = returnedKeys.slice(0, 1);
@@ -156,6 +156,7 @@ export function evaluateQueryResult(query, returnedKeys, tokensUsed) {
     recallAt5: hitCount(top5) / expectedTotal,
     reciprocalRank,
     tokensUsed,
+    latencyMs: roundTo(Number(latencyMs), 3),
     forbiddenHitAt5: top5.some((k) => forbiddenSet.has(k)),
     firstRelevantRank: firstRelevantIdx >= 0 ? firstRelevantIdx + 1 : null,
     returnedTop5: top5,
@@ -182,6 +183,8 @@ export function aggregateMetrics(records) {
       mrrSum: 0,
       avgTokensUsed: 0,
       p95TokensUsed: 0,
+      avgMs: 0,
+      p95Ms: 0,
       forbiddenHitsAt5: 0,
     };
   }
@@ -191,8 +194,10 @@ export function aggregateMetrics(records) {
   let r5Sum = 0;
   let mrrSum = 0;
   let tokSum = 0;
+  let msSum = 0;
   let forbiddenHits = 0;
   const tokenValues = [];
+  const latencyValues = [];
 
   for (const rec of records) {
     r1Sum += rec.recallAt1;
@@ -200,7 +205,10 @@ export function aggregateMetrics(records) {
     r5Sum += rec.recallAt5;
     mrrSum += rec.reciprocalRank;
     tokSum += rec.tokensUsed;
+    const ms = Number(rec.latencyMs ?? 0);
+    msSum += ms;
     tokenValues.push(rec.tokensUsed);
+    latencyValues.push(ms);
     if (rec.forbiddenHitAt5) forbiddenHits++;
   }
 
@@ -214,6 +222,8 @@ export function aggregateMetrics(records) {
     mrrSum: roundTo(mrrSum, 6),
     avgTokensUsed: roundTo(tokSum / n, 2),
     p95TokensUsed: roundTo(computePercentile(tokenValues, 95), 2),
+    avgMs: roundTo(msSum / n, 2),
+    p95Ms: roundTo(computePercentile(latencyValues, 95), 2),
     forbiddenHitsAt5: forbiddenHits,
   };
 }
@@ -371,6 +381,8 @@ export function formatSummaryTable(modeResult) {
     "MRR".padStart(7),
     "AvgTok".padStart(8),
     "P95Tok".padStart(8),
+    "AvgMs".padStart(7),
+    "P95Ms".padStart(7),
     "Forb@5".padStart(7),
   ].join(" ");
   lines.push(header);
@@ -399,6 +411,8 @@ export function formatSummaryTable(modeResult) {
         s.mrr.toFixed(4).padStart(7),
         s.avgTokensUsed.toFixed(1).padStart(8),
         s.p95TokensUsed.toFixed(1).padStart(8),
+        Number(s.avgMs ?? 0).toFixed(2).padStart(7),
+        Number(s.p95Ms ?? 0).toFixed(2).padStart(7),
         String(s.forbiddenHitsAt5).padStart(7),
       ].join(" ")
     );

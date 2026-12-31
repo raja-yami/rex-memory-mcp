@@ -435,7 +435,9 @@ async function runModeBenchmark(mode, corpus, options) {
       if (q.request.include_history !== undefined) reqArgs.include_history = q.request.include_history;
       if (q.request.session_id) reqArgs.session_id = q.request.session_id;
 
+      const t0 = performance.now();
       const res = await call("memory_retrieve", reqArgs);
+      const elapsedMs = performance.now() - t0;
       if (res.retrievalMode !== expectedRetrievalMode) {
         throw new Error(
           `Query '${q.id}' executed in mode '${res.retrievalMode}', expected '${expectedRetrievalMode}'.`
@@ -443,7 +445,7 @@ async function runModeBenchmark(mode, corpus, options) {
       }
 
       const returnedKeys = res.items.map((item) => idToKey.get(item.id) ?? item.id);
-      queryRecords.push(evaluateQueryResult(q, returnedKeys, res.tokensUsed));
+      queryRecords.push(evaluateQueryResult(q, returnedKeys, res.tokensUsed, elapsedMs));
     }
 
     const corpusStats = measureCorpusSymbolStats(
