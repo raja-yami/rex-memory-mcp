@@ -2,6 +2,7 @@ import type {
   ClassifiedMemoryCandidate,
   ConsolidationCandidateCluster,
   ImportMode,
+  IntegrityReport,
   ParsedImportBundle,
   RepositoryExportSnapshot,
   ResolveConflictInput,
@@ -219,6 +220,13 @@ export interface IMemoryStorageAdapter {
     bundle: ParsedImportBundle,
     options: { mode: ImportMode }
   ): { imported: number; skipped: number };
+
+  /**
+   * Runs a strictly read-only integrity check over SQLite B-trees (`PRAGMA integrity_check`),
+   * foreign keys (`PRAGMA foreign_key_check`), `memories_fts` row/index consistency, and orphan
+   * entity/edge/`superseded_by` references.
+   */
+  checkIntegrity(): IntegrityReport;
 
   getStats(): StorageStatsSnapshot;
   close(): void;

@@ -64,6 +64,11 @@ async function main(): Promise<void> {
     process.exitCode = await runMapRepos(config, process.argv.slice(2));
     return;
   }
+
+  if (args.has("--check-integrity")) {
+    process.exitCode = await runCheckIntegrity(config, process.argv.slice(2));
+    return;
+  }
   const orchestrator = new MemoryPipelineOrchestrator(config);
   const mcpServer = createRexMcpServer(orchestrator);
   const transport = new StdioServerTransport();
@@ -333,6 +338,44 @@ async function runMapRepos(config: RexConfig, argv: string[]): Promise<number> {
   }
 }
 
+async function runCheckIntegrity(config: RexConfig, argv: string[]): Promise<number> {
+  const fail = (message: string): number => {
+    process.stderr.write(`[rex-memory] Integrity check failed: ${message}\n`);
+    return 1;
+  };
+
+  let projectPath: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--check-integrity") continue;
+    if (arg === "--project") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--project needs a path.");
+      projectPath = next;
+    } else {
+      return fail(`Unknown option '${arg}' for --check-integrity.`);
+    }
+  }
+
+  const orchestrator = new MemoryPipelineOrchestrator(config);
+  try {
+    const status = await orchestrator.getStatus(projectPath, { checkIntegrity: true });
+    if ("status" in status && status.status === "not_initialized") {
+      return fail(`No Rex database exists for '${status.canonicalRoot}' (not_initialized).`);
+    }
+    const integrity = "integrity" in status ? status.integrity : undefined;
+    if (!integrity) {
+      return fail("Integrity report unavailable.");
+    }
+    process.stdout.write(JSON.stringify(integrity, null, 2) + "\n");
+    return integrity.ok ? 0 : 1;
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  } finally {
+    await orchestrator.shutdown();
+  }
+}
+
 function printHelpToStderr(): void {
   process.stderr.write(
     [
@@ -345,6 +388,7 @@ function printHelpToStderr(): void {
       "  npx rex-memory-mcp --export   Export repository memories read-only (--format jsonl|markdown, optional --project <path> --out <file>)",
       "  npx rex-memory-mcp --import   Import memories from a JSONL export (--import <file> [--mode merge|replace] [--from-repo <id>|--allow-repo-remap])",
       "  npx rex-memory-mcp --map-repos List DBs & propose legacy->new repo_id mappings (add --from <old_id> --confirm to merge safely)",
+      "  npx rex-memory-mcp --check-integrity Run read-only SQLite, FTS5, foreign-key, and orphan integrity check",
       "  npx rex-memory-mcp --version  Print version",
       "  npx rex-memory-mcp --help     Show this help message",
       "",

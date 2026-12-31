@@ -537,14 +537,17 @@ export class MemoryPipelineOrchestrator {
    */
   public async getStatus(
     projectPath?: string,
-    options?: { checkLinks?: boolean }
+    options?: { checkLinks?: boolean; checkIntegrity?: boolean }
   ): Promise<RepoStatusReport | NotInitializedStatusReport> {
     const identity = this.repoResolver.resolve(projectPath);
     const checkLinks = options?.checkLinks === true;
+    const checkIntegrity = options?.checkIntegrity === true;
     const report = this.storagePool.hasDatabase(identity)
       ? await this.storagePool.withReadOnlyAdapter(identity, (adapter) => {
           this.lastTouchedIdentity = identity;
-          return adapter.isInitialized() ? this.buildStatusReport(identity, adapter, checkLinks) : null;
+          return adapter.isInitialized()
+            ? this.buildStatusReport(identity, adapter, { checkLinks, checkIntegrity })
+            : null;
         })
       : null;
     if (report) return report;
@@ -566,15 +569,16 @@ export class MemoryPipelineOrchestrator {
   private buildStatusReport(
     identity: ResolvedRepoIdentity,
     adapter: IMemoryStorageAdapter,
-    checkLinks = false
+    options?: { checkLinks?: boolean; checkIntegrity?: boolean }
   ): RepoStatusReport {
     const stats = adapter.getStats();
     const index = adapter.getEmbeddingIndexState();
     const notice = indexNotice(index.status);
     const schema = adapter.getSchemaInfo();
-    const linkHealth = checkLinks
+    const linkHealth = options?.checkLinks
       ? checkLinkHealth(identity.canonicalRoot, adapter.listActiveFilePaths())
       : undefined;
+    const integrity = options?.checkIntegrity ? adapter.checkIntegrity() : undefined;
     return {
       repoId: identity.repoId,
       canonicalRoot: identity.canonicalRoot,
@@ -599,6 +603,7 @@ export class MemoryPipelineOrchestrator {
         indexModel: index.indexModel,
       },
       ...(linkHealth === undefined ? {} : { linkHealth }),
+      ...(integrity === undefined ? {} : { integrity }),
       ...(notice === undefined ? {} : { notice }),
       ...(schema.migrationPending ? { schemaVersion: schema.schemaVersion, migrationPending: true as const } : {}),
     };

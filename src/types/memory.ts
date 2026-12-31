@@ -230,6 +230,31 @@ export interface LinkHealthReport {
   uncheckedCount: number;
 }
 
+export interface IntegrityReport {
+  ok: boolean;
+  sqliteIntegrity: {
+    ok: boolean;
+    messages: string[];
+  };
+  foreignKeys: {
+    ok: boolean;
+    violations: number;
+  };
+  ftsIndex: {
+    ok: boolean;
+    tablePresent: boolean;
+    missingRows: number;
+    orphanRows: number;
+    contentMismatches: number;
+    error?: string;
+  };
+  orphans: {
+    memoryEntities: number;
+    memoryEdges: number;
+    supersededBy: number;
+  };
+}
+
 export type ExportFormat = "jsonl" | "markdown";
 
 export interface ExportedEntityRecord {
@@ -388,6 +413,8 @@ export interface RepoStatusReport {
   };
   /** Only present when `check_links: true` is passed to `memory_status`. Advisory read-only scan. */
   linkHealth?: LinkHealthReport;
+  /** Only present when `check_integrity: true` is passed to `memory_status`. Read-only DB/FTS/orphan validation. */
+  integrity?: IntegrityReport;
   /** Only present when the vector index does not match the configuration. */
   notice?: string;
   /**

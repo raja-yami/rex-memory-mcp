@@ -21,6 +21,7 @@ import type {
   ExportedMemoryEdgeRecord,
   ExportedMemoryEntityRecord,
   ImportMode,
+  IntegrityReport,
   MemoryEdgeType,
   MemoryRecord,
   MemoryStatus,
@@ -1352,6 +1353,191 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     });
 
     return { imported, skipped };
+  }
+
+  public checkIntegrity(): IntegrityReport {
+    let sqliteIntegrity: IntegrityReport["sqliteIntegrity"];
+    try {
+      const rows = this.db.prepare("PRAGMA integrity_check(20)").all();
+      const messages = rows
+        .map((r) => {
+          const firstVal = Object.values(r)[0];
+          return firstVal !== undefined && firstVal !== null ? String(firstVal) : "";
+        })
+        .filter((m) => m.length > 0);
+      const ok = messages.length === 1 && messages[0]!.toLowerCase() === "ok";
+      sqliteIntegrity = {
+        ok,
+        messages: messages.length > 0 ? messages : ["unknown"],
+      };
+    } catch (err) {
+      sqliteIntegrity = {
+        ok: false,
+        messages: [err instanceof Error ? err.message : String(err)],
+      };
+    }
+
+    let foreignKeys: IntegrityReport["foreignKeys"] = { ok: true, violations: 0 };
+    try {
+      const fkRows = this.db.prepare("PRAGMA foreign_key_check").all();
+      foreignKeys = {
+        ok: fkRows.length === 0,
+        violations: fkRows.length,
+      };
+    } catch (err) {
+      logger.debug("PRAGMA foreign_key_check failed during checkIntegrity", err);
+      foreignKeys = { ok: false, violations: 1 };
+    }
+
+    let orphanMemoryEntities = 0;
+    let orphanMemoryEdges = 0;
+    let orphanSupersededBy = 0;
+    try {
+      orphanMemoryEntities = Number(
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n
+             FROM memory_entities me
+             WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = me.memory_id)
+                OR NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = me.entity_id)`
+          )
+          .get()?.n ?? 0
+      );
+      orphanMemoryEdges = Number(
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n
+             FROM memory_edges ed
+             WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = ed.source_id)
+                OR NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = ed.target_id)`
+          )
+          .get()?.n ?? 0
+      );
+      orphanSupersededBy = Number(
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n
+             FROM memories m
+             WHERE m.repo_id = ?
+               AND m.superseded_by IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM memories target WHERE target.id = m.superseded_by)`
+          )
+          .get(this.repoId)?.n ?? 0
+      );
+    } catch (err) {
+      logger.debug("Orphan scan encountered SQLite error during checkIntegrity", err);
+      sqliteIntegrity = {
+        ok: false,
+        messages: sqliteIntegrity.ok
+          ? [err instanceof Error ? err.message : String(err)]
+          : sqliteIntegrity.messages,
+      };
+    }
+
+    let ftsIndex: IntegrityReport["ftsIndex"];
+    try {
+      const ftsPresent = Boolean(
+        this.db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")
+          .get()
+      );
+      if (!ftsPresent) {
+        ftsIndex = {
+          ok: false,
+          tablePresent: false,
+          missingRows: 0,
+          orphanRows: 0,
+          contentMismatches: 0,
+        };
+      } else {
+        if (!this.readOnly) {
+          this.db.prepare("INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')").run();
+        }
+        const missingRows = Number(
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n
+               FROM memories m
+               WHERE m.repo_id = ?
+                 AND NOT EXISTS (SELECT 1 FROM memories_fts f WHERE f.memory_id = m.id)`
+            )
+            .get(this.repoId)?.n ?? 0
+        );
+        const orphanRows = Number(
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n
+               FROM memories_fts f
+               WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = f.memory_id)`
+            )
+            .get()?.n ?? 0
+        );
+        const contentMismatches = Number(
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n
+               FROM memories m
+               JOIN memories_fts f ON f.memory_id = m.id
+               WHERE m.repo_id = ?
+                 AND f.content != m.content`
+            )
+            .get(this.repoId)?.n ?? 0
+        );
+
+        // Read-only inverted-index block probe across sample documents
+        const sampleDocs = this.db
+          .prepare("SELECT content FROM memories_fts LIMIT 20")
+          .all();
+        const probeStmt = this.db.prepare(
+          "SELECT COUNT(*) AS n FROM memories_fts WHERE memories_fts MATCH ?"
+        );
+        for (const doc of sampleDocs) {
+          const token = String(doc.content ?? "").match(/[\p{L}\p{N}]{3,}/u)?.[0];
+          if (token) {
+            probeStmt.get(`"${token}"*`);
+          }
+        }
+
+        ftsIndex = {
+          ok: missingRows === 0 && orphanRows === 0 && contentMismatches === 0,
+          tablePresent: true,
+          missingRows,
+          orphanRows,
+          contentMismatches,
+        };
+      }
+    } catch (err) {
+      ftsIndex = {
+        ok: false,
+        tablePresent: true,
+        missingRows: 0,
+        orphanRows: 0,
+        contentMismatches: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    const orphans = {
+      memoryEntities: orphanMemoryEntities,
+      memoryEdges: orphanMemoryEdges,
+      supersededBy: orphanSupersededBy,
+    };
+
+    const ok =
+      sqliteIntegrity.ok &&
+      foreignKeys.ok &&
+      ftsIndex.ok &&
+      orphans.memoryEntities === 0 &&
+      orphans.memoryEdges === 0 &&
+      orphans.supersededBy === 0;
+
+    return {
+      ok,
+      sqliteIntegrity,
+      foreignKeys,
+      ftsIndex,
+      orphans,
+    };
   }
 
   public getStats(): StorageStatsSnapshot {

@@ -178,4 +178,10 @@ export const MemoryStatusToolSchema = {
     .describe(
       "Opt-in read-only file-link check (default: false). Inspects up to 500 unique original-case file_paths across active memories under canonicalRoot without following symlinks and adds advisory linkHealth { checked, missing, truncated, uncheckedCount }."
     ),
+  check_integrity: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Opt-in read-only database integrity check (default: false). Validates SQLite B-tree integrity_check, foreign keys, FTS5 row/content sync, and orphan entity/edge/superseded_by links, adding integrity { ok, sqliteIntegrity, foreignKeys, ftsIndex, orphans }."
+    ),
 };
