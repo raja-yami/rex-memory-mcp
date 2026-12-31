@@ -78,6 +78,7 @@ export class SqliteStoragePool implements IStoragePool {
         embeddingModel: this.config.embeddingModel,
         busyTimeoutMs: this.config.sqliteBusyTimeoutMs,
         cacheSizeKib: this.config.sqliteCacheSizeKib,
+        maxBackups: this.config.maxBackups,
       });
       entry = { adapter, leases: 0 };
     }

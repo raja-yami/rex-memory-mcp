@@ -39,6 +39,10 @@ import type {
   VectorSearchHit,
 } from "../interfaces.js";
 import {
+  createPreMigrationBackup,
+  DEFAULT_MAX_PRE_MIGRATION_BACKUPS,
+} from "./backup.js";
+import {
   buildVecTableDdl,
   CORE_SQLITE_DDL,
   CURRENT_SQLITE_SCHEMA_VERSION,
@@ -59,6 +63,8 @@ export interface SqliteAdapterOptions {
   embeddingModel?: string;
   busyTimeoutMs: number;
   cacheSizeKib: number;
+  /** Maximum retained automatic pre-migration backups per repository (default: 5). */
+  maxBackups?: number;
   /**
    * Open for inspection only: never creates the directory or file, never migrates, never writes DDL,
    * and never loads `sqlite-vec`. Throws when the database file does not exist.
@@ -158,8 +164,6 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
     this.db.exec(`
       PRAGMA busy_timeout = ${Math.max(500, Math.floor(options.busyTimeoutMs))};
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
       PRAGMA temp_store = MEMORY;
       PRAGMA foreign_keys = ON;
       PRAGMA cache_size = -${Math.max(2000, Math.floor(options.cacheSizeKib))};
@@ -170,6 +174,25 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const preexisting = Boolean(
       this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories'").get()
     );
+    if (preexisting) {
+      const pending = this.detectPendingMigration();
+      if (pending.required) {
+        createPreMigrationBackup({
+          db: this.db,
+          dbPath: this.dbPath,
+          sqliteVecEnabled: this.sqliteVecEnabled,
+          fromVersion: pending.currentVersion,
+          toVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+          maxBackups: options.maxBackups ?? DEFAULT_MAX_PRE_MIGRATION_BACKUPS,
+        });
+      }
+    }
+
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+    `);
+
     // FTS creation belongs to the migration so a missing v2 index remains detectable.
     this.db.exec(CORE_SQLITE_DDL);
     this.ensureSchemaMigrations(preexisting);
@@ -1556,24 +1579,36 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     insert.run("embedding_schema_version", String(EMBEDDING_SCHEMA_VERSION));
   }
 
-  private ensureSchemaMigrations(preexisting: boolean): void {
+  private detectPendingMigration(): {
+    required: boolean;
+    currentVersion: number;
+    ftsMissing: boolean;
+    hasLegacyTokenchars: boolean;
+  } {
     const versionRow = this.db.prepare("PRAGMA user_version").get();
     const currentVersion = Number(versionRow?.user_version ?? 0);
 
     const ftsMasterRow = this.db
-      .prepare(
-        `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'`
-      )
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")
       .get();
     const ftsSql = ftsMasterRow?.sql ? String(ftsMasterRow.sql) : "";
+    const ftsMissing = !ftsMasterRow;
     const hasLegacyTokenchars = /tokenchars/i.test(ftsSql);
+    const required =
+      ftsMissing || hasLegacyTokenchars || currentVersion < CURRENT_SQLITE_SCHEMA_VERSION;
+    return { required, currentVersion, ftsMissing, hasLegacyTokenchars };
+  }
 
-    if (ftsMasterRow && currentVersion >= CURRENT_SQLITE_SCHEMA_VERSION && !hasLegacyTokenchars) {
+  private ensureSchemaMigrations(preexisting: boolean): void {
+    const { required, currentVersion, ftsMissing, hasLegacyTokenchars } =
+      this.detectPendingMigration();
+
+    if (!required) {
       return;
     }
 
     this.runInTransaction(() => {
-      if (!ftsMasterRow || hasLegacyTokenchars || currentVersion < 2) {
+      if (ftsMissing || hasLegacyTokenchars || currentVersion < 2) {
         const countRow = this.db
           .prepare(`SELECT COUNT(*) AS cnt FROM memories`)
           .get();

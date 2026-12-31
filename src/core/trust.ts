@@ -4,7 +4,8 @@ export type RexErrorCode =
   | "AUTHORITY_EXCEEDS_LIMIT"
   | "PROJECT_PATH_NOT_ALLOWED"
   | "REPO_ID_MISMATCH"
-  | "CONFIRMATION_REQUIRED";
+  | "CONFIRMATION_REQUIRED"
+  | "PRE_MIGRATION_BACKUP_FAILED";
 
 /** Error with a fixed, machine-readable code. The code is also the prefix of the message. */
 export class RexError extends Error {
