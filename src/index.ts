@@ -200,6 +200,7 @@ async function runImport(config: RexConfig, argv: string[]): Promise<number> {
   let importPath: string | undefined;
   let projectPath: string | undefined;
   let mode: ImportMode = "merge";
+  let confirm = false;
   let allowRepoRemap = false;
   let fromRepoId: string | undefined;
 
@@ -224,6 +225,8 @@ async function runImport(config: RexConfig, argv: string[]): Promise<number> {
         return fail("--mode must be 'merge' or 'replace'.");
       }
       mode = next;
+    } else if (arg === "--confirm") {
+      confirm = true;
     } else if (arg === "--allow-repo-remap") {
       allowRepoRemap = true;
     } else if (arg === "--from-repo") {
@@ -255,6 +258,7 @@ async function runImport(config: RexConfig, argv: string[]): Promise<number> {
       jsonlContent,
       projectPath,
       mode,
+      confirm,
       allowRepoRemap,
       fromRepoId,
     });
@@ -386,7 +390,7 @@ function printHelpToStderr(): void {
       "  npx rex-memory-mcp --warmup   Pre-download and verify local quantized ONNX embedding model",
       "  npx rex-memory-mcp --reindex  Rebuild the vector index with the configured model (add --project <path>; default: current directory)",
       "  npx rex-memory-mcp --export   Export repository memories read-only (--format jsonl|markdown, optional --project <path> --out <file>)",
-      "  npx rex-memory-mcp --import   Import memories from a JSONL export (--import <file> [--mode merge|replace] [--from-repo <id>|--allow-repo-remap])",
+      "  npx rex-memory-mcp --import   Import memories from a JSONL export (--import <file> [--mode merge|replace] [--confirm] [--from-repo <id>|--allow-repo-remap])",
       "  npx rex-memory-mcp --map-repos List DBs & propose legacy->new repo_id mappings (add --from <old_id> --confirm to merge safely)",
       "  npx rex-memory-mcp --check-integrity Run read-only SQLite, FTS5, foreign-key, and orphan integrity check",
       "  npx rex-memory-mcp --version  Print version",

@@ -185,7 +185,7 @@ test("--import round-trips JSONL across merge and replace modes, deduplicates id
     })
   );
 
-  const impReplace = runCli(["--import", exportFile, "--project", project, "--mode", "replace"], {
+  const impReplace = runCli(["--import", exportFile, "--project", project, "--mode", "replace", "--confirm"], {
     REX_MEMORY_DIR: dataDirB,
   });
   assert.equal(impReplace.status, 0, impReplace.stderr);
@@ -268,4 +268,94 @@ test("--import validates JSONL line-by-line, enforces REX_MAX_AUTHORITY and REX_
   assert.equal(authRun.status, 1);
   assert.match(authRun.stderr + authRun.stdout, /AUTHORITY_EXCEEDS_LIMIT/);
   assert.deepEqual(snapshotAll(dbPath), beforeSnap);
+});
+
+test("--import --mode replace requires --confirm, creates a pre-replace backup before wiping data, aborts fail-safe on backup failure, and JSONL header carries a privacy warning", async (t) => {
+  const { root, project, dataDirA } = makeWorkspace(t);
+  let dbPath = "";
+
+  await session({ REX_MEMORY_DIR: dataDirA }, async ({ call }) => {
+    await call("memory_store", {
+      project_path: project,
+      entries: [
+        {
+          content: "Original memory preserved inside pre-replace backup before replacement.",
+          tier: "semantic",
+          topic_key: "backup.original",
+          source_authority: "verified_code",
+        },
+      ],
+    });
+    dbPath = (await call("memory_status", { project_path: project })).dbPath;
+  });
+
+  const exportFile = path.join(root, "replace-source.jsonl");
+  const expRun = runCli(["--export", "--project", project, "--out", exportFile], {
+    REX_MEMORY_DIR: dataDirA,
+  });
+  assert.equal(expRun.status, 0, expRun.stderr);
+
+  const exportedLines = fs.readFileSync(exportFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.match(String(exportedLines[0].warning ?? ""), /unredacted|sensitive/i);
+
+  // Add a second memory that replace mode will wipe
+  await session({ REX_MEMORY_DIR: dataDirA }, ({ call }) =>
+    call("memory_store", {
+      project_path: project,
+      entries: [
+        {
+          content: "Extra memory that must exist in pre-replace backup after replace.",
+          tier: "episodic",
+        },
+      ],
+    })
+  );
+
+  const snapBefore = snapshotAll(dbPath);
+  const repoDir = path.dirname(dbPath);
+  const backupsDir = path.join(repoDir, "backups");
+
+  // 1. --mode replace without --confirm must be rejected without touching DB or creating backups
+  const refused = runCli(["--import", exportFile, "--project", project, "--mode", "replace"], {
+    REX_MEMORY_DIR: dataDirA,
+  });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr + refused.stdout, /CONFIRMATION_REQUIRED/);
+  assert.equal(fs.existsSync(backupsDir), false);
+  assert.deepEqual(snapshotAll(dbPath), snapBefore);
+
+  // 2. --mode replace --confirm creates a pre-replace backup holding both pre-replace rows
+  const confirmed = runCli(
+    ["--import", exportFile, "--project", project, "--mode", "replace", "--confirm"],
+    { REX_MEMORY_DIR: dataDirA }
+  );
+  assert.equal(confirmed.status, 0, confirmed.stderr);
+  const confirmedSummary = JSON.parse(confirmed.stdout);
+  assert.equal(confirmedSummary.ok, true);
+  assert.equal(confirmedSummary.imported, 1);
+
+  const backupFiles = fs
+    .readdirSync(backupsDir)
+    .filter((name) => /^memory\.pre-replace\.\d{8}T\d{9}Z(?:-[a-z0-9]+)?\.bak\.db$/.test(name));
+  assert.equal(backupFiles.length, 1);
+
+  const backupSnap = snapshotAll(path.join(backupsDir, backupFiles[0]));
+  assert.equal(backupSnap.tables.memories.length, 2);
+  assert.equal(
+    backupSnap.tables.memories.some((m) => m.content.includes("must exist in pre-replace backup")),
+    true
+  );
+
+  // 3. Fail-safe abort when backup creation is blocked
+  const snapBeforeFail = snapshotAll(dbPath);
+  fs.rmSync(backupsDir, { recursive: true, force: true });
+  fs.writeFileSync(backupsDir, "not-a-directory", "utf8");
+
+  const blockedBackup = runCli(
+    ["--import", exportFile, "--project", project, "--mode", "replace", "--confirm"],
+    { REX_MEMORY_DIR: dataDirA }
+  );
+  assert.equal(blockedBackup.status, 1);
+  assert.match(blockedBackup.stderr + blockedBackup.stdout, /PRE_REPLACE_BACKUP_FAILED/);
+  assert.deepEqual(snapshotAll(dbPath), snapBeforeFail);
 });

@@ -41,6 +41,7 @@ import type {
 } from "../interfaces.js";
 import {
   createPreMigrationBackup,
+  createPreReplaceBackup,
   DEFAULT_MAX_PRE_MIGRATION_BACKUPS,
 } from "./backup.js";
 import {
@@ -115,6 +116,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   private readonly dbPath: string;
   private readonly embeddingDims: number;
   private readonly embeddingModel: string;
+  private readonly maxBackups: number;
   private readonly db: DatabaseSync;
   private sqliteVecEnabled = false;
   private embeddingIndex: EmbeddingIndexState = {
@@ -131,6 +133,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.dbPath = options.dbPath;
     this.embeddingDims = options.embeddingDims;
     this.embeddingModel = options.embeddingModel ?? LEGACY_EMBEDDING_MODEL;
+    this.maxBackups = options.maxBackups ?? DEFAULT_MAX_PRE_MIGRATION_BACKUPS;
     this.readOnly = options.readOnly === true;
 
     if (this.readOnly) {
@@ -1166,6 +1169,20 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     bundle: ParsedImportBundle,
     options: { mode: ImportMode }
   ): { imported: number; skipped: number } {
+    if (options.mode === "replace") {
+      const existingCount = Number(
+        this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo_id = ?").get(this.repoId)?.n ?? 0
+      );
+      if (existingCount > 0) {
+        createPreReplaceBackup({
+          db: this.db,
+          dbPath: this.dbPath,
+          sqliteVecEnabled: this.sqliteVecEnabled,
+          maxBackups: this.maxBackups,
+        });
+      }
+    }
+
     let imported = 0;
     let skipped = 0;
 

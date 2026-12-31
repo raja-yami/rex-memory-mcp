@@ -3,12 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { logger } from "../../core/logger.js";
-import { RexError } from "../../core/trust.js";
+import { RexError, type RexErrorCode } from "../../core/trust.js";
 
 export const DEFAULT_MAX_PRE_MIGRATION_BACKUPS = 5;
 
-const BACKUP_FILENAME_REGEX =
+const MIGRATION_BACKUP_REGEX =
   /^memory\.v\d+-to-v\d+\.(\d{8}T\d{9}Z)(?:-[a-z0-9]+)?\.bak\.db$/;
+
+const PRE_REPLACE_BACKUP_REGEX =
+  /^memory\.pre-replace\.(\d{8}T\d{9}Z)(?:-[a-z0-9]+)?\.bak\.db$/;
 
 export function formatCompactUtcTimestamp(date: Date = new Date()): string {
   const pad = (n: number, len = 2) => String(n).padStart(len, "0");
@@ -23,26 +26,22 @@ export function formatCompactUtcTimestamp(date: Date = new Date()): string {
   );
 }
 
-/**
- * Creates a consistent, standalone pre-migration backup of `memory.db` before any DDL or schema
- * migration runs, and enforces bounded backup retention.
- *
- * Fail-safe contract: throws `RexError("PRE_MIGRATION_BACKUP_FAILED", ...)` on any error so the
- * caller aborts initialization before modifying `memory.db`.
- */
-export function createPreMigrationBackup(params: {
+function createDatabaseBackup(params: {
   db: DatabaseSync;
   dbPath: string;
   sqliteVecEnabled: boolean;
-  fromVersion: number;
-  toVersion: number;
+  label: string;
+  retentionRegex: RegExp;
+  errorCode: RexErrorCode;
+  actionDescription: string;
+  abortMessage: string;
   backupDir?: string;
   maxBackups?: number;
 }): string {
   const backupsDir = params.backupDir ?? path.join(path.dirname(params.dbPath), "backups");
   const maxBackups = Math.max(1, Math.floor(params.maxBackups ?? DEFAULT_MAX_PRE_MIGRATION_BACKUPS));
   const stamp = formatCompactUtcTimestamp();
-  const baseName = `memory.v${params.fromVersion}-to-v${params.toVersion}.${stamp}`;
+  const baseName = `memory.${params.label}.${stamp}`;
 
   let finalPath = "";
   let tempPath = "";
@@ -82,7 +81,7 @@ export function createPreMigrationBackup(params: {
     tempPath = "";
 
     logger.info(
-      `Created pre-migration backup '${finalPath}' (${tempStat.size} bytes, v${params.fromVersion} -> v${params.toVersion}).`
+      `Created ${params.label} backup '${finalPath}' (${tempStat.size} bytes, ${params.actionDescription}).`
     );
   } catch (err) {
     if (tempPath) {
@@ -94,17 +93,17 @@ export function createPreMigrationBackup(params: {
     }
     const detail = err instanceof Error ? err.message : String(err);
     throw new RexError(
-      "PRE_MIGRATION_BACKUP_FAILED",
-      `Unable to create pre-migration backup for '${params.dbPath}' before migrating schema v${params.fromVersion} -> v${params.toVersion}: ${detail}. Migration aborted without modifying the database.`
+      params.errorCode,
+      `Unable to create ${params.label} backup for '${params.dbPath}' (${params.actionDescription}): ${detail}. ${params.abortMessage}`
     );
   }
 
-  // Prune excess managed backups only AFTER the new backup is verified on disk.
+  // Prune excess managed backups of the same family only AFTER the new backup is verified on disk.
   try {
     const entries = fs
       .readdirSync(backupsDir)
       .map((name) => {
-        const match = BACKUP_FILENAME_REGEX.exec(name);
+        const match = params.retentionRegex.exec(name);
         return match ? { name, stamp: match[1]! } : null;
       })
       .filter((x): x is { name: string; stamp: string } => x !== null)
@@ -123,4 +122,62 @@ export function createPreMigrationBackup(params: {
   }
 
   return finalPath;
+}
+
+/**
+ * Creates a consistent, standalone pre-migration backup of `memory.db` before any DDL or schema
+ * migration runs, and enforces bounded backup retention.
+ *
+ * Fail-safe contract: throws `RexError("PRE_MIGRATION_BACKUP_FAILED", ...)` on any error so the
+ * caller aborts initialization before modifying `memory.db`.
+ */
+export function createPreMigrationBackup(params: {
+  db: DatabaseSync;
+  dbPath: string;
+  sqliteVecEnabled: boolean;
+  fromVersion: number;
+  toVersion: number;
+  backupDir?: string;
+  maxBackups?: number;
+}): string {
+  return createDatabaseBackup({
+    db: params.db,
+    dbPath: params.dbPath,
+    sqliteVecEnabled: params.sqliteVecEnabled,
+    label: `v${params.fromVersion}-to-v${params.toVersion}`,
+    retentionRegex: MIGRATION_BACKUP_REGEX,
+    errorCode: "PRE_MIGRATION_BACKUP_FAILED",
+    actionDescription: `migrating schema v${params.fromVersion} -> v${params.toVersion}`,
+    abortMessage: "Migration aborted without modifying the database.",
+    backupDir: params.backupDir,
+    maxBackups: params.maxBackups,
+  });
+}
+
+/**
+ * Creates a consistent, standalone `pre-replace` backup of `memory.db` before `--import --mode replace`
+ * wipes existing memories, and enforces bounded backup retention.
+ *
+ * Fail-safe contract: throws `RexError("PRE_REPLACE_BACKUP_FAILED", ...)` on any error so the
+ * caller aborts the replace operation before deleting any rows.
+ */
+export function createPreReplaceBackup(params: {
+  db: DatabaseSync;
+  dbPath: string;
+  sqliteVecEnabled: boolean;
+  backupDir?: string;
+  maxBackups?: number;
+}): string {
+  return createDatabaseBackup({
+    db: params.db,
+    dbPath: params.dbPath,
+    sqliteVecEnabled: params.sqliteVecEnabled,
+    label: "pre-replace",
+    retentionRegex: PRE_REPLACE_BACKUP_REGEX,
+    errorCode: "PRE_REPLACE_BACKUP_FAILED",
+    actionDescription: "before --import --mode replace",
+    abortMessage: "Replace aborted without modifying the database.",
+    backupDir: params.backupDir,
+    maxBackups: params.maxBackups,
+  });
 }

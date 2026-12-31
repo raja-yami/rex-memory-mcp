@@ -143,8 +143,9 @@ node dist/index.js --reindex --project /path/to/repo
 node dist/index.js --export --project /path/to/repo --format jsonl --out backup.jsonl
 node dist/index.js --export --project /path/to/repo --format markdown --out MEMORY_EXPORT.md
 
-# Validated, idempotent JSONL import (merge or replace; cross-repo_id requires --from-repo or --allow-repo-remap)
+# Validated, idempotent JSONL import (merge or replace; --mode replace requires --confirm and creates a pre-replace backup; cross-repo_id requires --from-repo or --allow-repo-remap)
 node dist/index.js --import backup.jsonl --project /path/to/repo --mode merge
+node dist/index.js --import backup.jsonl --project /path/to/repo --mode replace --confirm
 node dist/index.js --import backup.jsonl --project /path/to/moved-repo --from-repo <old_repo_id>
 
 # Discover existing databases and propose legacy -> new repo_id mappings (merges only with --confirm)
@@ -152,6 +153,18 @@ node dist/index.js --map-repos --project /path/to/moved-repo
 node dist/index.js --map-repos --project /path/to/moved-repo --from <old_repo_id> --confirm
 
 # Read-only SQLite, FTS5, foreign-key, and orphan integrity check
+node dist/index.js --check-integrity --project /path/to/repo
+```
+
+### Restoring from a backup
+
+Automatic backups (pre-migration `memory.v<from>-to-v<to>.<timestamp>.bak.db` and pre-replace `memory.pre-replace.<timestamp>.bak.db`) are stored under `<REX_MEMORY_DIR>/repos/<repo_id>/backups/`.
+
+1. **Stop** any running Rex MCP server or editor client using that repository database.
+2. Copy the current `memory.db` aside (if you want to keep it), remove any leftover `memory.db-wal` and `memory.db-shm` files, and copy the chosen `.bak.db` file to `<REX_MEMORY_DIR>/repos/<repo_id>/memory.db`.
+3. Verify the restored database before reopening clients:
+
+```bash
 node dist/index.js --check-integrity --project /path/to/repo
 ```
 

@@ -379,10 +379,17 @@ export class MemoryPipelineOrchestrator {
     jsonlContent: string;
     projectPath?: string;
     mode?: ImportMode;
+    confirm?: boolean;
     allowRepoRemap?: boolean;
     fromRepoId?: string;
   }): Promise<ImportMemoriesResult> {
     const mode: ImportMode = params.mode ?? "merge";
+    if (mode === "replace" && params.confirm !== true) {
+      throw new RexError(
+        "CONFIRMATION_REQUIRED",
+        "Importing with --mode replace deletes existing memories before importing and requires explicit confirmation (--confirm). Nothing was changed."
+      );
+    }
     const identity = this.repoResolver.resolve(params.projectPath);
     const parsed = parseAndValidateImportJsonl(params.jsonlContent);
 
@@ -510,6 +517,7 @@ export class MemoryPipelineOrchestrator {
       jsonlContent,
       projectPath: params.projectPath,
       mode,
+      confirm: params.confirm,
       fromRepoId,
     });
 

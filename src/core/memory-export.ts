@@ -28,6 +28,7 @@ export function formatExportJsonl(
       type: "header",
       format: EXPORT_JSONL_FORMAT,
       exportVersion: EXPORT_SCHEMA_VERSION,
+      warning: "Unredacted memory export; do not commit if it contains sensitive data.",
       exportedAt,
       repoId: snapshot.repoId,
       canonicalRoot: snapshot.canonicalRoot,
