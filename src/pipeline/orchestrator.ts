@@ -178,6 +178,7 @@ export class MemoryPipelineOrchestrator {
           maxTokens: params.maxTokens,
           includeHistory: params.includeHistory,
           sessionId: params.sessionId,
+          enableGraph2Hop: this.config.enableGraph2Hop,
         },
         adapter,
         this.embeddingProvider,

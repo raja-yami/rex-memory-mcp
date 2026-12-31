@@ -36,6 +36,8 @@ export interface RexConfig {
   allowedRoots: string[];
   /** Highest `source_authority` a payload may carry (`REX_MAX_AUTHORITY`). Undefined means no limit. */
   maxAuthority?: SourceAuthority;
+  /** Opt-in bounded 2-hop `WITH RECURSIVE` retrieval graph expansion (`REX_ENABLE_2HOP`). Off by default. */
+  enableGraph2Hop: boolean;
 }
 
 function resolveDefaultDataDir(): string {
@@ -103,6 +105,12 @@ export function parseMaxAuthority(raw: string | undefined): SourceAuthority | un
   return level;
 }
 
+export function parseBooleanFlag(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const normalized = raw.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}
+
 export function loadConfig(): RexConfig {
   const dataDir = resolveDefaultDataDir();
   const modeRaw = process.env.REX_EMBEDDING_MODE?.trim().toLowerCase();
@@ -124,5 +132,6 @@ export function loadConfig(): RexConfig {
     shareGitWorktrees: process.env.REX_SHARE_WORKTREES?.trim().toLowerCase() === "true",
     allowedRoots: parseAllowedRoots(process.env.REX_ALLOWED_ROOTS),
     maxAuthority: parseMaxAuthority(process.env.REX_MAX_AUTHORITY),
+    enableGraph2Hop: parseBooleanFlag(process.env.REX_ENABLE_2HOP),
   };
 }

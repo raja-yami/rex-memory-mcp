@@ -625,6 +625,123 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     return rows.map((r) => String(r.id));
   }
 
+  public findMemoriesBy2Hop(
+    seedMemoryIds: readonly string[],
+    filePaths: readonly string[],
+    symbols: readonly string[],
+    options?: {
+      limit?: number;
+      maxHubDegree?: number;
+    }
+  ): string[] {
+    const uniqueSeeds = [...new Set(seedMemoryIds.filter(Boolean))].slice(0, 10);
+
+    const normalizedNames: string[] = [];
+    for (const fp of filePaths) {
+      const clean = normalizeRelativeFilePath(fp, this.canonicalRoot).toLowerCase();
+      if (clean) normalizedNames.push(clean);
+    }
+    for (const sym of symbols) {
+      const clean = sym.trim().toLowerCase();
+      if (clean) normalizedNames.push(clean);
+    }
+    const uniqueNames = [...new Set(normalizedNames)].slice(0, 24);
+
+    if (uniqueSeeds.length === 0 && uniqueNames.length === 0) {
+      return [];
+    }
+
+    const safeLimit = Math.max(1, Math.min(options?.limit ?? 20, 40));
+    const maxHubDegree = Math.max(2, Math.min(options?.maxHubDegree ?? 6, 30));
+
+    const baseBranches: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (uniqueSeeds.length > 0) {
+      const seedPlaceholders = uniqueSeeds.map(() => "?").join(", ");
+      baseBranches.push(
+        `SELECT m.id, 0, 1
+         FROM memories m
+         WHERE m.repo_id = ?
+           AND m.id IN (${seedPlaceholders})
+           AND ${LIVE_JOIN}`
+      );
+      params.push(this.repoId, ...uniqueSeeds);
+    }
+
+    if (uniqueNames.length > 0) {
+      const namePlaceholders = uniqueNames.map(() => "?").join(", ");
+      baseBranches.push(
+        `SELECT m.id, 0, 0
+         FROM entities e
+         CROSS JOIN memory_entities me ON me.entity_id = e.id
+         CROSS JOIN memories m ON m.id = me.memory_id
+         WHERE e.repo_id = ?
+           AND e.entity_type IN ('file', 'symbol', 'error_code')
+           AND e.normalized_name IN (${namePlaceholders})
+           AND m.repo_id = ?
+           AND m.status = 'superseded'`
+      );
+      params.push(this.repoId, ...uniqueNames, this.repoId);
+    }
+
+    params.push(maxHubDegree + 1, maxHubDegree);
+
+    let excludeSeedsClause = "";
+    if (uniqueSeeds.length > 0) {
+      excludeSeedsClause = `AND dedup.memory_id NOT IN (${uniqueSeeds.map(() => "?").join(", ")})`;
+      params.push(...uniqueSeeds);
+    }
+
+    params.push(this.repoId, safeLimit);
+
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE hop_walk(memory_id, depth, can_bridge_entity) AS (
+           ${baseBranches.join("\n           UNION ALL\n           ")}
+           UNION ALL
+           SELECT me2.memory_id, hw.depth + 1, 0
+           FROM hop_walk hw
+           CROSS JOIN memory_entities me1 ON me1.memory_id = hw.memory_id
+           CROSS JOIN entities ent ON ent.id = me1.entity_id AND ent.entity_type != 'topic'
+           CROSS JOIN memory_entities me2 ON me2.entity_id = me1.entity_id AND me2.memory_id != hw.memory_id
+           WHERE hw.depth < 1
+             AND hw.can_bridge_entity = 1
+             AND (SELECT COUNT(*) FROM (SELECT 1 FROM memory_entities hub WHERE hub.entity_id = me1.entity_id LIMIT ?)) <= ?
+           UNION ALL
+           SELECT edge.source_id, hw.depth + 1, 0
+           FROM hop_walk hw
+           CROSS JOIN memory_edges edge ON edge.target_id = hw.memory_id
+           WHERE hw.depth < 2
+             AND edge.edge_type IN ('SUPERSEDES', 'CONFLICTS_WITH')
+           UNION ALL
+           SELECT edge.target_id, hw.depth + 1, 0
+           FROM hop_walk hw
+           CROSS JOIN memory_edges edge ON edge.source_id = hw.memory_id
+           WHERE hw.depth < 2
+             AND edge.edge_type = 'CONFLICTS_WITH'
+         )
+         SELECT m.id
+         FROM (
+           SELECT memory_id, MIN(depth) AS min_depth
+           FROM hop_walk
+           WHERE depth >= 1
+           GROUP BY memory_id
+           LIMIT 96
+         ) dedup
+         CROSS JOIN memories m ON m.id = dedup.memory_id
+         WHERE 1 = 1
+           ${excludeSeedsClause}
+           AND m.repo_id = ?
+           AND ${LIVE_JOIN}
+         ORDER BY dedup.min_depth ASC, m.updated_at DESC
+         LIMIT ?`
+      )
+      .all(...params);
+
+    return rows.map((r) => String(r.id));
+  }
+
   public transitionStatuses(
     ids: readonly string[],
     newStatus: MemoryStatus,

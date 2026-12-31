@@ -136,6 +136,7 @@ export interface RetrievalQuery {
   maxTokens: number;
   includeHistory?: boolean;
   sessionId?: string;
+  enableGraph2Hop?: boolean;
 }
 
 export interface RetrievedMemoryItem {

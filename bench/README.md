@@ -87,6 +87,37 @@ Measured offline against the locally cached `Xenova/all-MiniLM-L6-v2` WordPiece 
 
 All 110 `corpusVersion: 3` memory contents are well inside MiniLM's 256-token window (`maxMiniLmTokens = 52`). `estimateTokens` is conservative on English prose (`1.264×` WordPiece) and lower than WordPiece on delimiter-heavy JSON/path lists (`0.731×`–`0.860×`), because WordPiece splits every `/`, `.`, `_`, `:`, and quote. The heuristic formula is kept unchanged pending any real BPE calibration requirement.
 
+## Bounded 2-Hop Traversal (`REX_ENABLE_2HOP`, Task 2.8) & 10,000-Memory Load Test
+
+Evaluated on `corpusVersion: 3` (78 queries) comparing default `2-hop OFF` (`bench/baseline.json`) against opt-in `REX_ENABLE_2HOP=1` (`WITH RECURSIVE`, max depth 2, entity-anchored seeds `<= 8`, hub suppression `degree <= 6`, fan-out `<= 20`, score bonus `+0.06 < 0.08`, active memories only):
+
+| Mode | Split | N | OFF `R@3` | ON `R@3` | OFF `R@5` | ON `R@5` | OFF `MRR` | ON `MRR` | OFF `AvgTok` | ON `AvgTok` | OFF `AvgMs`/`P95Ms` | ON `AvgMs`/`P95Ms` | `Forb@5` |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `bm25-only` | `overall` | 78 | 0.8654 | **0.8910** | 0.8974 | **0.9103** | 0.8565 | **0.8643** | 1167.1 | 1167.0 | 28.39 / 37.98 | 22.78 / 29.53 | 0 / 0 |
+| `bm25-only` | `tune` | 39 | 0.8590 | **0.8846** | 0.8974 | **0.9231** | 0.8648 | **0.8697** | 1173.0 | 1171.3 | 29.50 / 39.45 | 23.23 / 31.54 | 0 / 0 |
+| `bm25-only` | `test` | 39 | 0.8718 | **0.8974** | 0.8974 | 0.8974 | 0.8483 | **0.8590** | 1161.3 | 1162.7 | 27.27 / 36.81 | 22.33 / 28.55 | 0 / 0 |
+| `bm25-only` | `hard:test` | 14 | 0.6429 | **0.7143** | 0.7143 | 0.7143 | 0.5774 | **0.6071** | 1158.6 | 1159.6 | 29.38 / 36.81 | 24.31 / 29.53 | 0 / 0 |
+| `bm25-only` | `two_hop` (all / tune / test) | 12 (6/6) | 0.3333 | **0.5000** | 0.4167 | **0.5000** | 0.2133 (0.2460 / 0.1806) | **0.2639** (**0.2778** / **0.2500**) | 1168.0 | 1168.2 | 28.81 / 35.55 | 23.31 / 27.16 | 0 / 0 |
+| `hybrid` | `overall` | 78 | 0.8846 | 0.8846 | 0.8974 | 0.8974 | 0.8658 | **0.8665** | 1168.4 | 1169.0 | 53.49 / 64.97 | 53.54 / 65.75 | 0 / 0 |
+| `hybrid` | `tune` | 39 | 0.8718 | 0.8718 | 0.8974 | 0.8974 | 0.8598 | **0.8611** | 1168.3 | 1169.0 | 54.16 / 64.97 | 54.49 / 65.75 | 0 / 0 |
+| `hybrid` | `test` | 39 | 0.8974 | 0.8974 | 0.8974 | 0.8974 | 0.8718 | 0.8718 | 1168.4 | 1168.9 | 52.81 / 66.01 | 52.60 / 68.82 | 0 / 0 |
+| `hybrid` | `hard:test` | 14 | 0.7143 | 0.7143 | 0.7143 | 0.7143 | 0.6429 | 0.6429 | 1167.5 | 1167.6 | 55.75 / 66.22 | 57.90 / 71.01 | 0 / 0 |
+| `hybrid` | `two_hop` (all / tune / test) | 12 (6/6) | 0.4167 | 0.4167 | 0.5000 | 0.5000 | 0.2944 (0.2556 / 0.3333) | **0.2986** (**0.2639** / 0.3333) | 1172.3 | 1172.3 | 54.20 / 68.24 | 57.80 / 71.01 | 0 / 0 |
+
+### Synthetic 10,000-Memory Load Test (Tasks 2.7 & 2.8)
+
+Measured in an isolated temporary directory (`10,000` stored memories: `8,500` active + `1,500` superseded via `SUPERSEDES` edges, `54.60 MB` SQLite + FTS5 + 384-dim `sqlite-vec` DB, `850` unique file paths with `400` existing and `450` missing, plus degree-2,000 hub symbols):
+
+| Operation | Config | Runs | `avgMs` | `p50Ms` | `p95Ms` | `AvgTok` | Process RSS | V8 Heap Used | Notes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `memory_retrieve` (`bm25-only`) | `2-hop OFF` | 100 | 129.06 ms | 125.41 ms | 156.66 ms | 1172.7 | 128.90 MB | 23.09 MB | Uncached distinct queries |
+| `memory_retrieve` (`bm25-only`) | `2-hop ON` | 100 | 150.85 ms | 144.62 ms | 186.61 ms | 1172.9 | 137.56 MB | 30.10 MB | `+21.8 ms` avg with degree-2,000 hubs suppressed |
+| `memory_retrieve` (`sqlite-vec` 384d) | `2-hop OFF` | 100 | 191.29 ms | 190.06 ms | 218.47 ms | 1172.9 | 172.38 MB | 24.98 MB | Exact/vec0 384-dim KNN + BM25 + 1-hop |
+| `memory_retrieve` (`sqlite-vec` 384d) | `2-hop ON` | 100 | 204.85 ms | 197.20 ms | 236.86 ms | 1172.8 | 171.36 MB | 29.57 MB | `+13.6 ms` avg, zero token bloat |
+| `memory_status({ check_links: true })` | 500-stat cap | 30 | 171.29 ms | 168.12 ms | 214.15 ms | – | 171.70 MB | 18.69 MB | `checked: 500, missing: 250, truncated: true, uncheckedCount: 350` |
+
+`REX_ENABLE_2HOP` is retained as **opt-in, off by default** (`bench/baseline.json` continues to guard default `REX_ENABLE_2HOP=false`).
+
 ## Adding New Cases
 
 1. Add any live file path to `workspaceFiles` (omit deleted paths for stale-link cases).
