@@ -222,6 +222,13 @@ export interface ReindexResult {
   indexDimensions: number;
   indexModel: string;
 }
+export interface LinkHealthReport {
+  checked: number;
+  missing: string[];
+  truncated: boolean;
+  uncheckedCount: number;
+}
+
 export interface RepoStatusReport {
   repoId: string;
   canonicalRoot: string;
@@ -253,6 +260,8 @@ export interface RepoStatusReport {
     /** Model recorded in the database when the vector index was built. `modelId` is the configured value. */
     indexModel: string;
   };
+  /** Only present when `check_links: true` is passed to `memory_status`. Advisory read-only scan. */
+  linkHealth?: LinkHealthReport;
   /** Only present when the vector index does not match the configuration. */
   notice?: string;
   /**

@@ -181,6 +181,12 @@ export interface IMemoryStorageAdapter {
   archiveDecayedEpisodicMemories(cutoffIso: string, maxAccessCount: number, dryRun: boolean): number;
   findEpisodicConsolidationClusters(minClusterSize: number): ConsolidationCandidateCluster[];
 
+  /**
+   * Returns raw original-case `file_paths_json` entries across active, non-expired memories
+   * ordered by `updated_at DESC, id ASC` for read-only link health inspection.
+   */
+  listActiveFilePaths(): string[];
+
   getStats(): StorageStatsSnapshot;
   close(): void;
 }

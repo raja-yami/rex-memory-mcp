@@ -6,6 +6,7 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ### Added
 
+- Opt-in `check_links` parameter on `memory_status` (default `false`, ADR 0004 #4/#6/#7) for read-only stale file-link detection. Reads original-case `file_paths_json` from active, non-expired memories, deduplicates unique paths, walks segments under `canonicalRoot` via `fs.lstatSync` without following symlinks or directory junctions, caps checks at 500 unique paths per call (`linkHealth: { checked, missing, truncated, uncheckedCount }`), and leaves output byte-for-byte unchanged when `check_links` is omitted or `false`.
 - Optional `tokensIfAll` field on `memory_retrieve` responses when `omittedCount > 0`, reporting the estimated `max_tokens` budget needed to return all candidate memories untrimmed. Reserved inside the `max_tokens` envelope following ADR 0001 and absent when `omittedCount === 0` so untruncated responses stay byte-for-byte unchanged.
 
 ### Changed

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RexConfig } from "../config/env.js";
 import { indexNotice } from "../core/index-notice.js";
+import { checkLinkHealth } from "../core/link-checker.js";
 import { logger } from "../core/logger.js";
 import { assertAuthorityWithinLimit, assertMergeSourcesWithinLimit, capAuthority } from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
@@ -315,12 +316,16 @@ export class MemoryPipelineOrchestrator {
    * Returns comprehensive health, isolation, cache, and embedding diagnostics for active repo.
    * Read-only: it never creates a database, never migrates one, and writes nothing.
    */
-  public async getStatus(projectPath?: string): Promise<RepoStatusReport | NotInitializedStatusReport> {
+  public async getStatus(
+    projectPath?: string,
+    options?: { checkLinks?: boolean }
+  ): Promise<RepoStatusReport | NotInitializedStatusReport> {
     const identity = this.repoResolver.resolve(projectPath);
+    const checkLinks = options?.checkLinks === true;
     const report = this.storagePool.hasDatabase(identity)
       ? await this.storagePool.withReadOnlyAdapter(identity, (adapter) => {
           this.lastTouchedIdentity = identity;
-          return adapter.isInitialized() ? this.buildStatusReport(identity, adapter) : null;
+          return adapter.isInitialized() ? this.buildStatusReport(identity, adapter, checkLinks) : null;
         })
       : null;
     if (report) return report;
@@ -339,11 +344,18 @@ export class MemoryPipelineOrchestrator {
     };
   }
 
-  private buildStatusReport(identity: ResolvedRepoIdentity, adapter: IMemoryStorageAdapter): RepoStatusReport {
+  private buildStatusReport(
+    identity: ResolvedRepoIdentity,
+    adapter: IMemoryStorageAdapter,
+    checkLinks = false
+  ): RepoStatusReport {
     const stats = adapter.getStats();
     const index = adapter.getEmbeddingIndexState();
     const notice = indexNotice(index.status);
     const schema = adapter.getSchemaInfo();
+    const linkHealth = checkLinks
+      ? checkLinkHealth(identity.canonicalRoot, adapter.listActiveFilePaths())
+      : undefined;
     return {
       repoId: identity.repoId,
       canonicalRoot: identity.canonicalRoot,
@@ -367,6 +379,7 @@ export class MemoryPipelineOrchestrator {
         indexDimensions: index.indexDimensions,
         indexModel: index.indexModel,
       },
+      ...(linkHealth === undefined ? {} : { linkHealth }),
       ...(notice === undefined ? {} : { notice }),
       ...(schema.migrationPending ? { schemaVersion: schema.schemaVersion, migrationPending: true as const } : {}),
     };

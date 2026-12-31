@@ -172,4 +172,10 @@ export const MemoryStatusToolSchema = {
   project_path: ProjectPath
     .optional()
     .describe("Absolute path to the active project/repository root."),
+  check_links: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Opt-in read-only file-link check (default: false). Inspects up to 500 unique original-case file_paths across active memories under canonicalRoot without following symlinks and adds advisory linkHealth { checked, missing, truncated, uncheckedCount }."
+    ),
 };

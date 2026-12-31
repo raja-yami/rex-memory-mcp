@@ -193,7 +193,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Inspect Repository Memory Status",
       description:
-        "Read-only: never creates, migrates or writes a database. Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state. A repository without a database returns status=not_initialized, and a database still at schema version 2 reports migrationPending. When the vector index does not match the configured embedding model, the result carries a `notice` explaining how to fix it.",
+        "Read-only: never creates, migrates or writes a database. Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state. A repository without a database returns status=not_initialized, and a database still at schema version 2 reports migrationPending. When the vector index does not match the configured embedding model, the result carries a `notice` explaining how to fix it. Pass `check_links: true` for an advisory read-only scan of up to 500 unique active file links (`linkHealth`).",
       inputSchema: MemoryStatusToolSchema,
       annotations: {
         readOnlyHint: true,
@@ -204,7 +204,9 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     },
     async (args) => {
       try {
-        const status = await orchestrator.getStatus(args.project_path);
+        const status = await orchestrator.getStatus(args.project_path, {
+          checkLinks: args.check_links ?? false,
+        });
         return formatJsonToolResponse(status);
       } catch (err) {
         return formatErrorToolResponse("memory_status", err);

@@ -871,6 +871,25 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     return clusters.slice(0, 15);
   }
 
+  public listActiveFilePaths(): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT file_paths_json
+         FROM memories
+         WHERE repo_id = ? AND ${LIVE} AND file_paths_json != '[]'
+         ORDER BY updated_at DESC, id ASC`
+      )
+      .all(this.repoId);
+
+    const paths: string[] = [];
+    for (const row of rows) {
+      for (const fp of safeParseStringArray(String(row.file_paths_json ?? "[]"))) {
+        paths.push(fp);
+      }
+    }
+    return paths;
+  }
+
   public getStats(): StorageStatsSnapshot {
     const countsByTier: Record<MemoryTier, number> = {
       working: 0,
