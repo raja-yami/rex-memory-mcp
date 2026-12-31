@@ -15,10 +15,16 @@ import type {
   ConsolidationCandidateCluster,
   EmbeddingStatus,
   EntityType,
+  ExportedAuditRecord,
+  ExportedEntityRecord,
+  ExportedMemoryEdgeRecord,
+  ExportedMemoryEntityRecord,
   MemoryEdgeType,
   MemoryRecord,
   MemoryStatus,
   MemoryTier,
+  RepositoryExportSnapshot,
+  ResolvedRepoIdentity,
   SourceAuthority,
 } from "../../types/memory.js";
 import type {
@@ -1005,6 +1011,128 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       }
     }
     return paths;
+  }
+
+  public exportSnapshot(
+    identity: Pick<ResolvedRepoIdentity, "displayName" | "canonicalRoot">
+  ): RepositoryExportSnapshot {
+    const { schemaVersion } = this.getSchemaInfo();
+
+    const meta: Record<string, string> = {};
+    const hasMetaTable = Boolean(
+      this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rex_meta'")
+        .get()
+    );
+    if (hasMetaTable) {
+      const metaRows = this.db.prepare("SELECT key, value FROM rex_meta ORDER BY key ASC").all();
+      for (const r of metaRows) {
+        meta[String(r.key)] = String(r.value);
+      }
+    } else {
+      const idx = this.getEmbeddingIndexState();
+      meta.embedding_model_id = idx.indexModel;
+      meta.embedding_dims = String(idx.indexDimensions);
+      meta.embedding_schema_version = String(EMBEDDING_SCHEMA_VERSION);
+    }
+
+    const memoryRows = this.db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE repo_id = ?
+         ORDER BY created_at ASC, id ASC`
+      )
+      .all(this.repoId);
+    const memories = memoryRows.map(mapRowToRecord);
+
+    const entityRows = this.db
+      .prepare(
+        `SELECT id, repo_id, entity_type, normalized_name
+         FROM entities
+         WHERE repo_id = ?
+         ORDER BY id ASC`
+      )
+      .all(this.repoId);
+    const entities: ExportedEntityRecord[] = entityRows.map((r) => ({
+      id: String(r.id),
+      repoId: String(r.repo_id),
+      entityType: String(r.entity_type) as EntityType,
+      normalizedName: String(r.normalized_name),
+    }));
+
+    const memEntityRows = this.db
+      .prepare(
+        `SELECT me.memory_id, me.entity_id, e.entity_type, e.normalized_name, me.relation_type
+         FROM memory_entities me
+         JOIN memories m ON m.id = me.memory_id
+         JOIN entities e ON e.id = me.entity_id
+         WHERE m.repo_id = ?
+         ORDER BY me.memory_id ASC, me.entity_id ASC, me.relation_type ASC`
+      )
+      .all(this.repoId);
+    const memoryEntities: ExportedMemoryEntityRecord[] = memEntityRows.map((r) => ({
+      memoryId: String(r.memory_id),
+      entityId: String(r.entity_id),
+      entityType: String(r.entity_type) as EntityType,
+      normalizedName: String(r.normalized_name),
+      relationType: String(r.relation_type),
+    }));
+
+    const edgeRows = this.db
+      .prepare(
+        `SELECT me.source_id, me.target_id, me.edge_type, me.created_at
+         FROM memory_edges me
+         WHERE EXISTS (SELECT 1 FROM memories m WHERE m.id = me.source_id AND m.repo_id = ?)
+            OR EXISTS (SELECT 1 FROM memories m WHERE m.id = me.target_id AND m.repo_id = ?)
+         ORDER BY me.source_id ASC, me.target_id ASC, me.edge_type ASC`
+      )
+      .all(this.repoId, this.repoId);
+    const edges: ExportedMemoryEdgeRecord[] = edgeRows.map((r) => ({
+      sourceId: String(r.source_id),
+      targetId: String(r.target_id),
+      edgeType: String(r.edge_type) as MemoryEdgeType,
+      createdAt: String(r.created_at),
+    }));
+
+    const auditRows = this.db
+      .prepare(
+        `SELECT a.id, a.memory_id, a.action, a.old_status, a.new_status, a.related_id, a.reason, a.created_at
+         FROM memory_audit_log a
+         JOIN memories m ON m.id = a.memory_id
+         WHERE m.repo_id = ?
+         ORDER BY a.id ASC`
+      )
+      .all(this.repoId);
+    const audits: ExportedAuditRecord[] = auditRows.map((r) => ({
+      id: Number(r.id),
+      memoryId: String(r.memory_id),
+      action: String(r.action),
+      oldStatus: r.old_status !== null && r.old_status !== undefined ? String(r.old_status) : null,
+      newStatus: r.new_status !== null && r.new_status !== undefined ? String(r.new_status) : null,
+      relatedId: r.related_id !== null && r.related_id !== undefined ? String(r.related_id) : null,
+      reason: r.reason !== null && r.reason !== undefined ? String(r.reason) : null,
+      createdAt: String(r.created_at),
+    }));
+
+    return {
+      repoId: this.repoId,
+      canonicalRoot: identity.canonicalRoot,
+      displayName: identity.displayName,
+      schemaVersion,
+      meta,
+      counts: {
+        memories: memories.length,
+        entities: entities.length,
+        memoryEntities: memoryEntities.length,
+        edges: edges.length,
+        audits: audits.length,
+      },
+      memories,
+      entities,
+      memoryEntities,
+      edges,
+      audits,
+    };
   }
 
   public getStats(): StorageStatsSnapshot {

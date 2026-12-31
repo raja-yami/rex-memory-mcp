@@ -1,6 +1,7 @@
 import type {
   ClassifiedMemoryCandidate,
   ConsolidationCandidateCluster,
+  RepositoryExportSnapshot,
   ResolveConflictInput,
   ResolveConflictResult,
   MemoryRecord,
@@ -201,6 +202,12 @@ export interface IMemoryStorageAdapter {
    * ordered by `updated_at DESC, id ASC` for read-only link health inspection.
    */
   listActiveFilePaths(): string[];
+
+  /**
+   * Reads a complete deterministic snapshot of memories, entities, links, edges, audit history,
+   * and metadata for read-only JSONL/Markdown export. Never writes or migrates.
+   */
+  exportSnapshot(identity: Pick<ResolvedRepoIdentity, "displayName" | "canonicalRoot">): RepositoryExportSnapshot;
 
   getStats(): StorageStatsSnapshot;
   close(): void;

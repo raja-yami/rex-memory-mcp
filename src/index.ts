@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { loadConfig, type RexConfig } from "./config/env.js";
 import { installStdioGuard, logger, setLogLevel } from "./core/logger.js";
 import { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
 import { createRexMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
+import type { ExportFormat } from "./types/memory.js";
 
 // Immediately protect stdout from accidental non-JSON-RPC console output
 installStdioGuard();
@@ -44,6 +47,11 @@ async function main(): Promise<void> {
 
   if (args.has("--reindex")) {
     process.exitCode = await runReindex(config, process.argv.slice(2));
+    return;
+  }
+
+  if (args.has("--export")) {
+    process.exitCode = await runExport(config, process.argv.slice(2));
     return;
   }
   const orchestrator = new MemoryPipelineOrchestrator(config);
@@ -115,6 +123,59 @@ async function runReindex(config: RexConfig, argv: string[]): Promise<number> {
     await orchestrator.shutdown();
   }
 }
+
+async function runExport(config: RexConfig, argv: string[]): Promise<number> {
+  const fail = (message: string): number => {
+    process.stderr.write(`[rex-memory] Export failed: ${message}\n`);
+    return 1;
+  };
+
+  let projectPath: string | undefined;
+  let format: ExportFormat = "jsonl";
+  let outPath: string | undefined;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--export") continue;
+    if (arg === "--project") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--project needs a path.");
+      projectPath = next;
+    } else if (arg === "--format") {
+      const next = argv[++i]?.trim().toLowerCase();
+      if (next !== "jsonl" && next !== "markdown") {
+        return fail("--format must be 'jsonl' or 'markdown'.");
+      }
+      format = next;
+    } else if (arg === "--out") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--out needs a file path.");
+      outPath = path.resolve(next);
+    } else {
+      return fail(`Unknown option '${arg}' for --export.`);
+    }
+  }
+
+  const orchestrator = new MemoryPipelineOrchestrator(config);
+  try {
+    const exported = await orchestrator.exportMemories({ projectPath, format });
+    if (outPath) {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, exported.output, "utf8");
+      process.stderr.write(
+        `[rex-memory] Exported '${exported.repoId}' (${exported.counts.memories} memories, format=${exported.format}) to '${outPath}'.\n`
+      );
+    } else {
+      process.stdout.write(exported.output);
+    }
+    return 0;
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  } finally {
+    await orchestrator.shutdown();
+  }
+}
+
 function printHelpToStderr(): void {
   process.stderr.write(
     [
@@ -124,6 +185,7 @@ function printHelpToStderr(): void {
       "  npx rex-memory-mcp            Start MCP server over stdio transport",
       "  npx rex-memory-mcp --warmup   Pre-download and verify local quantized ONNX embedding model",
       "  npx rex-memory-mcp --reindex  Rebuild the vector index with the configured model (add --project <path>; default: current directory)",
+      "  npx rex-memory-mcp --export   Export repository memories read-only (--format jsonl|markdown, optional --project <path> --out <file>)",
       "  npx rex-memory-mcp --version  Print version",
       "  npx rex-memory-mcp --help     Show this help message",
       "",

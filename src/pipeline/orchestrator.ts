@@ -4,6 +4,7 @@ import type { RexConfig } from "../config/env.js";
 import { indexNotice } from "../core/index-notice.js";
 import { checkLinkHealth } from "../core/link-checker.js";
 import { logger } from "../core/logger.js";
+import { formatRepositoryExport } from "../core/memory-export.js";
 import { assertAuthorityWithinLimit, assertMergeSourcesWithinLimit, capAuthority } from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
@@ -14,12 +15,14 @@ import type { IMemoryStorageAdapter, IStoragePool } from "../storage/interfaces.
 import { SqliteStoragePool } from "../storage/sqlite/storage-pool.js";
 import type {
   ClassifiedMemoryCandidate,
+  ExportFormat,
   MemoryInputEntry,
   MemoryRecord,
   MemoryTier,
   PruneResult,
   PruneStrategy,
   ReindexResult,
+  RepositoryExportSnapshot,
   NotInitializedStatusReport,
   RepoStatusReport,
   ResolveConflictInput,
@@ -311,6 +314,45 @@ export class MemoryPipelineOrchestrator {
         indexModel: index.indexModel,
       };
     });
+  }
+
+  /**
+   * Read-only export of one repository's memories, graph links, supersede/conflict edges,
+   * audit log, and metadata as JSONL or a single compact Markdown document (ADR 0002 & ADR 0004 #5).
+   * Enforces `REX_ALLOWED_ROOTS` and never creates, migrates, or modifies any database file.
+   */
+  public async exportMemories(params?: {
+    projectPath?: string;
+    format?: ExportFormat;
+    exportedAt?: string;
+  }): Promise<{
+    repoId: string;
+    format: ExportFormat;
+    output: string;
+    counts: RepositoryExportSnapshot["counts"];
+  }> {
+    const format: ExportFormat = params?.format ?? "jsonl";
+    const identity = this.repoResolver.resolve(params?.projectPath);
+    if (!this.storagePool.hasDatabase(identity)) {
+      throw new Error(
+        `No Rex database exists for '${identity.canonicalRoot}' (repository is not initialized).`
+      );
+    }
+    const snapshot = await this.storagePool.withReadOnlyAdapter(identity, (adapter) => {
+      if (!adapter.isInitialized()) {
+        throw new Error(
+          `No Rex database exists for '${identity.canonicalRoot}' (database is not initialized).`
+        );
+      }
+      this.lastTouchedIdentity = identity;
+      return adapter.exportSnapshot(identity);
+    });
+    return {
+      repoId: identity.repoId,
+      format,
+      output: formatRepositoryExport(snapshot, format, params?.exportedAt),
+      counts: snapshot.counts,
+    };
   }
 
   /**

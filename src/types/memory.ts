@@ -230,6 +230,61 @@ export interface LinkHealthReport {
   uncheckedCount: number;
 }
 
+export type ExportFormat = "jsonl" | "markdown";
+
+export interface ExportedEntityRecord {
+  id: string;
+  repoId: string;
+  entityType: EntityType;
+  normalizedName: string;
+}
+
+export interface ExportedMemoryEntityRecord {
+  memoryId: string;
+  entityId: string;
+  entityType: EntityType;
+  normalizedName: string;
+  relationType: string;
+}
+
+export interface ExportedMemoryEdgeRecord {
+  sourceId: string;
+  targetId: string;
+  edgeType: MemoryEdgeType;
+  createdAt: string;
+}
+
+export interface ExportedAuditRecord {
+  id: number;
+  memoryId: string;
+  action: string;
+  oldStatus: string | null;
+  newStatus: string | null;
+  relatedId: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface RepositoryExportSnapshot {
+  repoId: string;
+  canonicalRoot: string;
+  displayName: string;
+  schemaVersion: number;
+  meta: Record<string, string>;
+  counts: {
+    memories: number;
+    entities: number;
+    memoryEntities: number;
+    edges: number;
+    audits: number;
+  };
+  memories: MemoryRecord[];
+  entities: ExportedEntityRecord[];
+  memoryEntities: ExportedMemoryEntityRecord[];
+  edges: ExportedMemoryEdgeRecord[];
+  audits: ExportedAuditRecord[];
+}
+
 export interface RepoStatusReport {
   repoId: string;
   canonicalRoot: string;
