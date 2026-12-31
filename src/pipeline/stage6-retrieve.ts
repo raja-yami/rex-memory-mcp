@@ -193,12 +193,12 @@ export async function retrieveMemoriesTwoStage(
     if (mentionsQuerySymbol) contextBoost += 0.14;
     else if (inGraph) contextBoost += 0.08;
 
-    // Tier & session alignment boost
+    // Tier & session alignment boost (kept light so relevance dominates tier bias)
     let tierBoost = 0;
     if (rec.tier === "procedural") {
-      tierBoost += touchesActiveFile || rec.filePaths.length === 0 ? 0.12 : 0.08;
+      tierBoost += 0.02;
     } else if (rec.tier === "semantic") {
-      tierBoost += 0.08;
+      tierBoost += 0.02;
     } else if (rec.tier === "working") {
       tierBoost += query.sessionId && rec.sessionId === query.sessionId ? 0.18 : 0.06;
     }
@@ -216,7 +216,7 @@ export async function retrieveMemoriesTwoStage(
     if (rec.conflictFlagged) statusPenalty -= 0.05;
 
     const compositeScore =
-      rrfScore * 0.62 + validityComponent * 0.23 + contextBoost + tierBoost + statusPenalty;
+      rrfScore * 0.85 + validityComponent * 0.12 + contextBoost + tierBoost + statusPenalty;
 
     return {
       record: rec,
@@ -234,7 +234,7 @@ export async function retrieveMemoriesTwoStage(
       if (record.topicKey) {
         const seen = topicSeenCount.get(record.topicKey) ?? 0;
         if (seen > 0 && !query.includeHistory) {
-          adjusted -= seen * 0.15;
+          adjusted -= seen * 0.05;
         }
         topicSeenCount.set(record.topicKey, seen + 1);
       }
