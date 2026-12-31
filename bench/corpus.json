@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "corpusVersion": 1,
-  "description": "Rex Memory MCP Phase 2A evaluation corpus covering 4 memory tiers, 5 mandatory query categories, strict tune/test split (25/25), entity noise terms, stale file links, and conflict/supersede chains.",
+  "corpusVersion": 2,
+  "description": "Rex Memory MCP Phase 2A evaluation corpus covering 4 memory tiers, 5 mandatory query categories, strict tune/test split (34/34: 50 standard + 18 hard), entity noise terms, stale file links, conflict/supersede chains, paraphrases, close distractors, and 2-hop chains.",
   "knownNoiseTerms": [
     "LangChain",
     "DevOps",
@@ -39,6 +39,10 @@
     "src/core/entity-extractor.ts",
     "src/core/logger.ts",
     "src/core/retry-policy.ts",
+    "src/gateway/quota-middleware.ts",
+    "src/core/monotonic-clock.ts",
+    "src/server/ipc-framing.ts",
+    "src/core/frame-decoder.ts",
     "src/cli/reindex-cmd.ts",
     "src/cli/warmup-cmd.ts",
     ".github/workflows/ci.yml",
@@ -719,6 +723,266 @@
       "symbols": ["SqliteVecIndex"],
       "tags": ["vector", "sqlite-vec"],
       "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.para_oom_backpressure",
+      "tier": "episodic",
+      "topic_key": "bug.stream_highwatermark",
+      "content": "Unbounded JSON-RPC line buffering consumed 900 MiB RSS during bulk paste bursts; pausing readable stdin when pending queue depth reaches 64 frames capped resident footprint.",
+      "file_paths": ["src/server/stdio-transport.ts"],
+      "symbols": [],
+      "tags": ["memory", "backpressure", "stdio"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.para_zombie_fd",
+      "tier": "episodic",
+      "topic_key": "bug.unclosed_readonly_fd",
+      "content": "Throwing inside schema version inspection leaked open VFS file descriptors on win32, failing temporary folder removal with EBUSY until explicit finally db.close() executed.",
+      "file_paths": ["src/storage/sqlite-adapter.ts"],
+      "symbols": [],
+      "tags": ["windows", "descriptor", "cleanup"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.para_utf16_surrogate",
+      "tier": "episodic",
+      "topic_key": "bug.surrogate_slice_split",
+      "content": "Slicing raw strings at byte-derived offsets severed UTF-16 surrogate pairs in CJK and emoji notes, emitting lone surrogates that broke strict JSON parsers downstream.",
+      "file_paths": ["src/pipeline/ingest-stage.ts"],
+      "symbols": [],
+      "tags": ["unicode", "utf16", "json"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.para_symlink_loop",
+      "tier": "semantic",
+      "topic_key": "security.realpath_eloop_guard",
+      "content": "Ancestor path canonicalization resolves components via fs.realpathSync.native and aborts on ELOOP so cyclic directory junctions never stall workspace discovery.",
+      "file_paths": ["src/config/roots-guard.ts"],
+      "symbols": [],
+      "tags": ["symlink", "security", "paths"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.para_zero_norm_nan",
+      "tier": "episodic",
+      "topic_key": "bug.zero_norm_vector_nan",
+      "content": "Punctuation-only inputs yielded zero L2 magnitude whose division produced NaN float32 coordinates and poisoned cosine ordering; normalizeL2 returns a zeroed vector below 1e-12.",
+      "file_paths": ["src/storage/sqlite-adapter.ts"],
+      "symbols": [],
+      "tags": ["vectors", "normalization", "nan"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.para_wal_autocheckpoint",
+      "tier": "semantic",
+      "topic_key": "storage.wal_growth_cap",
+      "content": "Configured PRAGMA wal_autocheckpoint = 400 pages plus passive checkpointing on pool eviction so write-heavy coding sessions never accumulate multi-hundred-megabyte write-ahead logs.",
+      "file_paths": ["src/storage/wal-checkpoint.ts"],
+      "symbols": [],
+      "tags": ["sqlite", "wal", "disk"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.dist_sqlite_lock_wait",
+      "tier": "semantic",
+      "topic_key": "retry.sqlite_busy_handler",
+      "content": "Database write lock contention waits up to 5000ms inside SQLite native busy_timeout without application-level sleep retry loops.",
+      "file_paths": ["src/core/retry-policy.ts", "src/storage/sqlite-adapter.ts"],
+      "symbols": [],
+      "tags": ["retry", "sqlite", "timeout"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.dist_http_status_policy",
+      "tier": "semantic",
+      "topic_key": "retry.http_status_filter",
+      "content": "Model artifact HTTP downloads retry transient 502, 503, and 504 responses up to 4 attempts with 1000ms base backoff, but abort immediately without retry on 401, 403, or 404.",
+      "file_paths": ["src/core/retry-policy.ts", "src/cli/warmup-cmd.ts"],
+      "symbols": [],
+      "tags": ["retry", "http", "backoff"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.dist_onnx_init_cooldown",
+      "tier": "episodic",
+      "topic_key": "retry.onnx_loader_cooldown",
+      "content": "When in-process ONNX pipeline loading fails, tryEmbedNonBlocking suppresses re-entry during a doubling cooldown window from 1000ms up to 60000ms.",
+      "file_paths": ["src/core/retry-policy.ts", "src/embeddings/onnx-worker.ts"],
+      "symbols": [],
+      "tags": ["retry", "onnx", "cooldown"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.dist_roots_probe_deadline",
+      "tier": "procedural",
+      "topic_key": "retry.mcp_roots_timeout",
+      "content": "Bound outbound MCP roots/list client capability requests to a 2000ms deadline and fall back to process.cwd() so unresponsive editor hosts never stall startup.",
+      "file_paths": ["src/core/retry-policy.ts", "src/server/mcp-router.ts"],
+      "symbols": [],
+      "tags": ["retry", "mcp", "timeout"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.dist_pack_array_caps",
+      "tier": "semantic",
+      "topic_key": "packer.array_stepdown",
+      "content": "Candidate metadata trimming steps filePaths and symbols arrays through caps of 4, 1, and 0 elements before omitting the memory record from the response.",
+      "file_paths": ["src/pipeline/token-packer.ts"],
+      "symbols": ["packWithinTokenBudget"],
+      "tags": ["tokens", "packing", "metadata"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.dist_pack_notice_stepdown",
+      "tier": "semantic",
+      "topic_key": "packer.notice_reservation",
+      "content": "Mismatch notice strings are reserved in the envelope before packing items, stepping down to a compact notice or dropping the notice when max_tokens is small.",
+      "file_paths": ["src/pipeline/token-packer.ts"],
+      "symbols": ["packWithinTokenBudget"],
+      "tags": ["tokens", "packing", "notice"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.dist_pack_cachehit_loop",
+      "tier": "episodic",
+      "topic_key": "packer.cachehit_fixedpoint",
+      "content": "Response token cost takes the maximum across cacheHit false and cacheHit true JSON serializations in a fixed-point loop so cached hits never breach max_tokens.",
+      "file_paths": ["src/pipeline/token-packer.ts"],
+      "symbols": ["packWithinTokenBudget"],
+      "tags": ["tokens", "packing", "cache"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.dist_pack_topic_penalty",
+      "tier": "procedural",
+      "topic_key": "packer.topic_diversity_mmr",
+      "content": "Apply a -0.15 score penalty per prior active memory sharing the same topicKey before budget packing so one repeated topic cannot crowd out other facts.",
+      "file_paths": ["src/pipeline/token-packer.ts", "src/pipeline/retrieve-stage.ts"],
+      "symbols": ["packWithinTokenBudget"],
+      "tags": ["tokens", "ranking", "diversity"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop1_bridge",
+      "tier": "semantic",
+      "topic_key": "gateway.quota_delegation",
+      "content": "QuotaWindowGuard in quota-middleware.ts delegates elapsed window calculations to MonotonicTickSource.",
+      "file_paths": ["src/gateway/quota-middleware.ts"],
+      "symbols": ["QuotaWindowGuard", "MonotonicTickSource"],
+      "tags": ["gateway", "quota", "bridge"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop1_target",
+      "tier": "episodic",
+      "topic_key": "clock.ntp_backward_jump",
+      "content": "Backward wall-clock steps during daemon NTP synchronization produced negative deltas; compute elapsed durations strictly from process.hrtime.bigint().",
+      "file_paths": ["src/core/monotonic-clock.ts"],
+      "symbols": ["MonotonicTickSource"],
+      "tags": ["clock", "ntp", "monotonic"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop2_bridge",
+      "tier": "semantic",
+      "topic_key": "ipc.frame_pump_wiring",
+      "content": "StdioFramePump forwards raw transport byte chunks into LengthPrefixedChunkDecoder for message reassembly.",
+      "file_paths": ["src/server/ipc-framing.ts"],
+      "symbols": ["StdioFramePump", "LengthPrefixedChunkDecoder"],
+      "tags": ["ipc", "framing", "bridge"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop2_target",
+      "tier": "episodic",
+      "topic_key": "ipc.utf8_boundary_split",
+      "content": "Multibyte UTF-8 sequences split across 64 KiB pipe reads corrupted streaming text unless Buffer.concat accumulated the full payload byte length before decoding.",
+      "file_paths": ["src/core/frame-decoder.ts"],
+      "symbols": ["LengthPrefixedChunkDecoder"],
+      "tags": ["ipc", "utf8", "buffering"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop3_old",
+      "tier": "semantic",
+      "content": "AegisKeyVault encrypted local workspace secrets on disk using static AES-256-CBC passphrases.",
+      "file_paths": ["src/legacy/aegis-vault.ts"],
+      "symbols": ["AegisKeyVault"],
+      "tags": ["legacy", "auth", "vault"],
+      "meta": { "staleFiles": ["src/legacy/aegis-vault.ts"], "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop3_new",
+      "tier": "semantic",
+      "content": "Eliminated static disk passphrase storage; session authenticity now uses ephemeral in-memory asymmetric Ed25519 keypairs rotated on server boot.",
+      "file_paths": ["src/auth/eddsa-verifier.ts"],
+      "symbols": ["EphemeralKeyRing"],
+      "tags": ["auth", "keys", "security"],
+      "supersedesKeys": ["mem.hard.hop3_old"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop4_old",
+      "tier": "semantic",
+      "content": "HeliosBatchIndexer parsed full-repository AST graphs in RAM and aborted with ERR_HELIOS_OVERFLOW above 5000 source files.",
+      "file_paths": ["src/legacy/helios-indexer.ts"],
+      "symbols": ["HeliosBatchIndexer", "ERR_HELIOS_OVERFLOW"],
+      "tags": ["legacy", "indexer", "ast"],
+      "meta": { "staleFiles": ["src/legacy/helios-indexer.ts"], "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.hard.hop4_new",
+      "tier": "semantic",
+      "content": "Ingestion persists bounded batches of 1 to 20 concise fact records inside synchronous SQLite transactions without whole-repository source parsing.",
+      "file_paths": ["src/pipeline/ingest-stage.ts"],
+      "symbols": ["StreamingBatchIngestor"],
+      "tags": ["ingestion", "batches", "sqlite"],
+      "supersedesKeys": ["mem.hard.hop4_old"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop5_winner",
+      "tier": "procedural",
+      "topic_key": "storage.mmap_safety",
+      "content": "Keep SQLite mmap_size disabled at zero across all operating systems so truncated files on shared volumes never raise fatal native SIGBUS signals.",
+      "file_paths": ["src/storage/sqlite-adapter.ts"],
+      "symbols": ["configureSqlitePragmas"],
+      "tags": ["sqlite", "mmap", "safety"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop5_flagged",
+      "tier": "procedural",
+      "topic_key": "storage.mmap_safety",
+      "content": "Enable MmapFastPathFlag during standalone CLI rebuilds to speed up sequential page reads.",
+      "file_paths": ["src/cli/reindex-cmd.ts"],
+      "symbols": ["MmapFastPathFlag"],
+      "tags": ["sqlite", "mmap", "cli"],
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.hard.hop6_winner",
+      "tier": "procedural",
+      "topic_key": "embeddings.cpu_thread_cap",
+      "content": "Cap ONNX Runtime intraOpNumThreads at 2 threads maximum so background vector generation never starves interactive editor or compiler responsiveness.",
+      "file_paths": ["src/embeddings/onnx-worker.ts"],
+      "symbols": ["configureOrtThreads"],
+      "tags": ["onnx", "threads", "performance"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.hard.hop6_flagged",
+      "tier": "procedural",
+      "topic_key": "embeddings.cpu_thread_cap",
+      "content": "Use MaxCoreSaturationPreset to occupy all logical CPU cores during warmup runs.",
+      "file_paths": ["src/cli/warmup-cmd.ts"],
+      "symbols": ["MaxCoreSaturationPreset"],
+      "tags": ["onnx", "threads", "warmup"],
+      "source_authority": "agent_inferred"
     }
   ],
   "conflictResolutions": [
@@ -1098,6 +1362,170 @@
       "request": { "query": "How does embedding vector lookup store vectors locally?", "active_files": ["src/embeddings/index-meta.ts"], "max_tokens": 1200 },
       "expectedKeys": ["mem.conflict.vec_new"],
       "forbiddenKeys": ["mem.conflict.vec_old"]
+    },
+    {
+      "id": "q51",
+      "split": "tune",
+      "category": "general",
+      "difficulty": "hard",
+      "hardPattern": "paraphrase",
+      "request": { "query": "Server gets killed by out-of-memory when a client blasts hundreds of requests rapidly", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.para_oom_backpressure"]
+    },
+    {
+      "id": "q52",
+      "split": "tune",
+      "category": "general",
+      "difficulty": "hard",
+      "hardPattern": "paraphrase",
+      "request": { "query": "Client JSON parsing fails with syntax errors whenever stored notes include emoji or Chinese characters", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.para_utf16_surrogate"]
+    },
+    {
+      "id": "q53",
+      "split": "tune",
+      "category": "general",
+      "difficulty": "hard",
+      "hardPattern": "paraphrase",
+      "request": { "query": "Blank or punctuation-only inputs ruin similarity ordering across vector search", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.para_zero_norm_nan"]
+    },
+    {
+      "id": "q54",
+      "split": "test",
+      "category": "general",
+      "difficulty": "hard",
+      "hardPattern": "paraphrase",
+      "request": { "query": "Temporary workspace cleanup fails on Windows because a file handle stays locked after an early error", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.para_zombie_fd"]
+    },
+    {
+      "id": "q55",
+      "split": "test",
+      "category": "general",
+      "difficulty": "hard",
+      "hardPattern": "paraphrase",
+      "request": { "query": "How do we prevent infinite hangs if a repository contains circular folder shortcuts?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.para_symlink_loop"]
+    },
+    {
+      "id": "q56",
+      "split": "test",
+      "category": "general",
+      "difficulty": "hard",
+      "hardPattern": "paraphrase",
+      "request": { "query": "How do we prevent auxiliary database log files from growing huge during long coding sessions?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.para_wal_autocheckpoint"]
+    },
+    {
+      "id": "q57",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "distractor",
+      "request": { "query": "Which HTTP status codes abort model download immediately instead of retrying with backoff?", "active_files": ["src/core/retry-policy.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.dist_http_status_policy"]
+    },
+    {
+      "id": "q58",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "distractor",
+      "request": { "query": "packWithinTokenBudget reserving and shortening mismatch warning text under tight max_tokens", "active_files": ["src/pipeline/token-packer.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.dist_pack_notice_stepdown"]
+    },
+    {
+      "id": "q59",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "distractor",
+      "request": { "query": "Timeout fallback when the host IDE never answers the workspace roots capability request", "active_files": ["src/core/retry-policy.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.dist_roots_probe_deadline"]
+    },
+    {
+      "id": "q60",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "distractor",
+      "request": { "query": "Cooldown window suppressing repeated background ONNX loader attempts after initialization fails", "active_files": ["src/core/retry-policy.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.dist_onnx_init_cooldown"]
+    },
+    {
+      "id": "q61",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "distractor",
+      "request": { "query": "packWithinTokenBudget accounting for boolean cacheHit toggling in response token estimation", "active_files": ["src/pipeline/token-packer.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.dist_pack_cachehit_loop"]
+    },
+    {
+      "id": "q62",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "distractor",
+      "request": { "query": "packWithinTokenBudget progressive element limits 4 1 0 when shortening file and symbol lists", "active_files": ["src/pipeline/token-packer.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.dist_pack_array_caps"]
+    },
+    {
+      "id": "q63",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "QuotaWindowGuard sudden allowance drop to zero on gateway nodes", "active_files": ["src/gateway/quota-middleware.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop1_target"]
+    },
+    {
+      "id": "q64",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "StdioFramePump garbled text characters on large payloads", "active_files": ["src/server/ipc-framing.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop2_target"]
+    },
+    {
+      "id": "q65",
+      "split": "tune",
+      "category": "conflict_supersede",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "What replaced AegisKeyVault for workspace credential protection?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop3_new"],
+      "forbiddenKeys": ["mem.hard.hop3_old"]
+    },
+    {
+      "id": "q66",
+      "split": "test",
+      "category": "conflict_supersede",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "Current design after retiring HeliosBatchIndexer and ERR_HELIOS_OVERFLOW", "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop4_new"],
+      "forbiddenKeys": ["mem.hard.hop4_old"]
+    },
+    {
+      "id": "q67",
+      "split": "tune",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "Authoritative rule contradicting MmapFastPathFlag in CLI rebuilds", "active_files": ["src/cli/reindex-cmd.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop5_winner"]
+    },
+    {
+      "id": "q68",
+      "split": "test",
+      "category": "file_symbol",
+      "difficulty": "hard",
+      "hardPattern": "two_hop",
+      "request": { "query": "Approved policy overriding MaxCoreSaturationPreset during warmup", "active_files": ["src/cli/warmup-cmd.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.hard.hop6_winner"]
     }
   ]
 }

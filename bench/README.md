@@ -4,7 +4,7 @@ End-to-end retrieval evaluation harness for Rex Memory MCP. It drives the compil
 
 ## Files
 
-- `corpus.json`: Evaluation corpus (memories across all 4 tiers, conflict resolutions, simulated workspace files, and 50 labeled queries split strictly into `tune` and `test`).
+- `corpus.json`: Evaluation corpus (memories across all 4 tiers, conflict resolutions, simulated workspace files, and 68 labeled queries split strictly into `tune` and `test`: 50 `standard` + 18 `hard`).
 - `lib.mjs`: Pure corpus validation, metric aggregation, formatting, and regression threshold logic.
 - `run.mjs`: CLI benchmark runner (`npm run bench`).
 - `baseline.json`: Recorded baseline metrics for `bm25-only` (and `hybrid` once verified).
@@ -12,15 +12,22 @@ End-to-end retrieval evaluation harness for Rex Memory MCP. It drives the compil
 ## Splits & Categories
 
 Queries are strictly divided into two disjoint splits:
-- `tune` (25 queries): used during Phase 2B weight tuning, 2-hop experiments, and calibration.
-- `test` (25 queries): held-out set enforced by the CI regression gate. Do **not** tune weights directly against `test`.
+- `tune` (34 queries: 25 `standard` + 9 `hard`): used during Phase 2B weight tuning, 2-hop experiments, and calibration.
+- `test` (34 queries: 25 `standard` + 9 `hard`): held-out set enforced by the CI regression gate. Do **not** tune weights directly against `test`.
 
-Each split contains 5 queries from each category:
+Each split contains 5 `standard` queries from each category:
 1. `general`: architecture decisions, conventions, bug root-causes, and active working plans.
 2. `file_symbol`: queries carrying `active_files`, symbols, or error codes (`ERR_*`, `SQLITE_*`, `ECONNRESET`, `TS*`).
 3. `entity_noise`: queries containing common ecosystem terms (`LangChain`, `DevOps`, `WebSocket`, `OpenAI`, `CircleCI`, `GraphQL`, `HuggingFace`, etc.) embedded in prose without explicit `symbols`, measuring extractor noise before Phase 3 (`3.7`).
 4. `stale_link`: memories pointing to deleted/moved paths omitted from `workspaceFiles`, providing a foundation for Phase 2B (`2.7`) `check_links`.
 5. `conflict_supersede`: topic-key superseding, explicit `supersedes_ids`, authority-guarded conflicts (`keep_winner`), and `merge` resolutions. Superseded/archived keys are listed in `forbiddenKeys` and must not appear in top-5 active results.
+
+### Difficulty Subset (`standard` vs `hard`)
+
+Each query carries an optional `difficulty` field (defaults to `"standard"`). The 18 `hard` queries (9 `tune`, 9 `test`) prevent ceiling saturation and include a `hardPattern` tag:
+1. `paraphrase` (3 `tune` / 3 `test`): low lexical overlap describing symptoms rather than target mechanism terms.
+2. `distractor` (3 `tune` / 3 `test`): dense clusters of active memories sharing files/symbols with subtle distinguishing details.
+3. `two_hop` (3 `tune` / 3 `test`): queries naming a trigger entity or retired/conflicting memory while the target is linked via an intermediate symbol, `SUPERSEDES` edge, or active `CONFLICTS_WITH` edge.
 
 ## Metrics
 
@@ -57,12 +64,12 @@ npm run bench -- --mode bm25-only --update-baseline bench/baseline.json
 
 ### Regression Gate Rule
 
-A `--check` run fails (exit code `1`) when **`recall@5`** or **`MRR`** on the **`test`** split drops by **more than 5%** relative to baseline **OR** by **at least 2 queries** (query-equivalents). Drops confined to `tune` do not fail the gate.
+A `--check` run fails (exit code `1`) when **`recall@5`** or **`MRR`** on the full held-out **`test`** split (`N = 34`, combining `standard` and `hard`) drops by **more than 5%** relative to baseline **OR** by **at least 2 queries** (query-equivalents). Drops confined to `tune` do not fail the gate. When `byDifficulty.hard.test` is present, `--check` also prints an informative (non-gating) `hard:test` comparison line.
 
 ## Adding New Cases
 
 1. Add any live file path to `workspaceFiles` (omit deleted paths for stale-link cases).
 2. Append a memory entry to `memories` with a unique `key`, `tier`, concise English `content` (`<= 180` tokens), and optional `topic_key`, `file_paths`, `symbols`, `tags`, `source_authority`, `session_id`, or `supersedesKeys`.
 3. Optionally add a `conflictResolutions` entry (`keep_winner` or `merge` with `resultKey`).
-4. Append a query to `queries` with a unique `id`, `split` (`"tune"` or `"test"`), `category`, `request`, `expectedKeys`, and optional `forbiddenKeys`.
+4. Append a query to `queries` with a unique `id`, `split` (`"tune"` or `"test"`), `category`, optional `difficulty` (`"standard"` or `"hard"`) and `hardPattern` (`"paraphrase"`, `"distractor"`, or `"two_hop"` when `difficulty` is `"hard"`), `request`, `expectedKeys`, and optional `forbiddenKeys`.
 5. Run `npm run bench -- --mode bm25-only` and `npm test` to validate corpus integrity.

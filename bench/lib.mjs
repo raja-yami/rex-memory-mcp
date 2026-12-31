@@ -8,6 +8,8 @@ export const VALID_CATEGORIES = [
   "conflict_supersede",
 ];
 export const VALID_MODES = ["bm25-only", "hybrid"];
+export const VALID_DIFFICULTIES = ["standard", "hard"];
+export const VALID_HARD_PATTERNS = ["paraphrase", "distractor", "two_hop"];
 
 export const REGRESSION_MAX_REL_DROP = 0.05;
 export const REGRESSION_MIN_QUERY_DROP = 2;
@@ -97,6 +99,17 @@ export function validateCorpus(corpus) {
     if (!VALID_CATEGORIES.includes(q.category)) {
       errors.push(`Query '${q.id}' has invalid category '${q.category}'.`);
     }
+    const difficulty = q.difficulty ?? "standard";
+    if (!VALID_DIFFICULTIES.includes(difficulty)) {
+      errors.push(`Query '${q.id}' has invalid difficulty '${q.difficulty}'.`);
+    }
+    if (q.hardPattern !== undefined) {
+      if (difficulty !== "hard") {
+        errors.push(`Query '${q.id}' specifies hardPattern without difficulty='hard'.`);
+      } else if (!VALID_HARD_PATTERNS.includes(q.hardPattern)) {
+        errors.push(`Query '${q.id}' has invalid hardPattern '${q.hardPattern}'.`);
+      }
+    }
     if (!q.request || typeof q.request.query !== "string" || q.request.query.trim().length < 2) {
       errors.push(`Query '${q.id}' must have request.query.`);
     }
@@ -136,6 +149,8 @@ export function evaluateQueryResult(query, returnedKeys, tokensUsed) {
     id: query.id,
     split: query.split,
     category: query.category,
+    difficulty: query.difficulty ?? "standard",
+    hardPattern: query.hardPattern ?? null,
     recallAt1: hitCount(top1) / expectedTotal,
     recallAt3: hitCount(top3) / expectedTotal,
     recallAt5: hitCount(top5) / expectedTotal,
@@ -218,7 +233,33 @@ export function summarizeQueryResults(queryRecords) {
       };
     }
   }
-  return { splits: { overall, tune, test }, byCategory };
+  const byDifficulty = {};
+  for (const difficulty of VALID_DIFFICULTIES) {
+    const subset = queryRecords.filter((r) => (r.difficulty ?? "standard") === difficulty);
+    if (subset.length > 0) {
+      const entry = {
+        overall: aggregateMetrics(subset),
+        tune: aggregateMetrics(subset.filter((r) => r.split === "tune")),
+        test: aggregateMetrics(subset.filter((r) => r.split === "test")),
+      };
+      if (difficulty === "hard") {
+        const byPattern = {};
+        for (const pattern of VALID_HARD_PATTERNS) {
+          const patSubset = subset.filter((r) => r.hardPattern === pattern);
+          if (patSubset.length > 0) {
+            byPattern[pattern] = {
+              overall: aggregateMetrics(patSubset),
+              tune: aggregateMetrics(patSubset.filter((r) => r.split === "tune")),
+              test: aggregateMetrics(patSubset.filter((r) => r.split === "test")),
+            };
+          }
+        }
+        entry.byPattern = byPattern;
+      }
+      byDifficulty[difficulty] = entry;
+    }
+  }
+  return { splits: { overall, tune, test }, byCategory, byDifficulty };
 }
 
 /**
@@ -288,11 +329,33 @@ export function checkRegression(mode, currentEntry, baselineEntry) {
     }
   }
 
+  let hardTest = null;
+  const baseHardTest = baselineEntry.byDifficulty?.hard?.test;
+  const currHardTest = currentEntry?.byDifficulty?.hard?.test;
+  if (baseHardTest && currHardTest && currHardTest.queryCount > 0) {
+    hardTest = {
+      queryCount: currHardTest.queryCount,
+      recallAt1: {
+        baseline: roundTo(Number(baseHardTest.recallAt1), 6),
+        current: roundTo(Number(currHardTest.recallAt1), 6),
+      },
+      recallAt5: {
+        baseline: roundTo(Number(baseHardTest.recallAt5), 6),
+        current: roundTo(Number(currHardTest.recallAt5), 6),
+      },
+      mrr: {
+        baseline: roundTo(Number(baseHardTest.mrr), 6),
+        current: roundTo(Number(currHardTest.mrr), 6),
+      },
+    };
+  }
+
   return {
     mode,
     ok: reasons.length === 0,
     reasons,
     comparisons,
+    ...(hardTest ? { hardTest } : {}),
   };
 }
 
@@ -300,7 +363,7 @@ export function formatSummaryTable(modeResult) {
   const lines = [];
   lines.push(`=== Mode: ${modeResult.mode} (${modeResult.retrievalMode}) ===`);
   const header = [
-    "Split".padEnd(9),
+    "Split".padEnd(10),
     "N".padStart(3),
     "R@1".padStart(7),
     "R@3".padStart(7),
@@ -313,11 +376,22 @@ export function formatSummaryTable(modeResult) {
   lines.push(header);
   lines.push("-".repeat(header.length));
 
-  for (const splitName of ["overall", "tune", "test"]) {
-    const s = modeResult.splits[splitName];
+  const rows = [
+    ["overall", modeResult.splits.overall],
+    ["tune", modeResult.splits.tune],
+    ["test", modeResult.splits.test],
+  ];
+  const hard = modeResult.byDifficulty?.hard;
+  if (hard?.overall?.queryCount > 0) {
+    rows.push(["hard:all", hard.overall]);
+    rows.push(["hard:tune", hard.tune]);
+    rows.push(["hard:test", hard.test]);
+  }
+
+  for (const [label, s] of rows) {
     lines.push(
       [
-        splitName.padEnd(9),
+        label.padEnd(10),
         String(s.queryCount).padStart(3),
         s.recallAt1.toFixed(4).padStart(7),
         s.recallAt3.toFixed(4).padStart(7),

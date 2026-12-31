@@ -6,10 +6,13 @@ import path from "node:path";
 import test from "node:test";
 import {
   VALID_CATEGORIES,
+  VALID_DIFFICULTIES,
+  VALID_HARD_PATTERNS,
   VALID_TIERS,
   aggregateMetrics,
   checkRegression,
   evaluateQueryResult,
+  summarizeQueryResults,
   validateCorpus,
 } from "../bench/lib.mjs";
 
@@ -81,12 +84,12 @@ test("Evaluation corpus meets Phase 2A schema, split, tier, category, noise, and
   const errors = validateCorpus(corpus);
   assert.deepEqual(errors, []);
 
-  assert.equal(corpus.queries.length, 50);
+  assert.equal(corpus.queries.length, 68);
 
   const tuneIds = new Set(corpus.queries.filter((q) => q.split === "tune").map((q) => q.id));
   const testIds = new Set(corpus.queries.filter((q) => q.split === "test").map((q) => q.id));
-  assert.equal(tuneIds.size, 25);
-  assert.equal(testIds.size, 25);
+  assert.equal(tuneIds.size, 34);
+  assert.equal(testIds.size, 34);
   for (const id of tuneIds) {
     assert.equal(testIds.has(id), false, `Query '${id}' must not belong to both tune and test splits`);
   }
@@ -96,11 +99,23 @@ test("Evaluation corpus meets Phase 2A schema, split, tier, category, noise, and
     assert.equal(tiers.has(tier), true, `Corpus must include tier '${tier}'`);
   }
 
+  const standardQueries = corpus.queries.filter((q) => (q.difficulty ?? "standard") === "standard");
+  const hardQueries = corpus.queries.filter((q) => q.difficulty === "hard");
+  assert.equal(standardQueries.length, 50);
+  assert.equal(hardQueries.length, 18);
+
   for (const category of VALID_CATEGORIES) {
-    const tuneCount = corpus.queries.filter((q) => q.split === "tune" && q.category === category).length;
-    const testCount = corpus.queries.filter((q) => q.split === "test" && q.category === category).length;
-    assert.equal(tuneCount, 5, `Expected 5 tune queries in category '${category}'`);
-    assert.equal(testCount, 5, `Expected 5 test queries in category '${category}'`);
+    const tuneCount = standardQueries.filter((q) => q.split === "tune" && q.category === category).length;
+    const testCount = standardQueries.filter((q) => q.split === "test" && q.category === category).length;
+    assert.equal(tuneCount, 5, `Expected 5 standard tune queries in category '${category}'`);
+    assert.equal(testCount, 5, `Expected 5 standard test queries in category '${category}'`);
+  }
+
+  for (const pattern of VALID_HARD_PATTERNS) {
+    const tuneCount = hardQueries.filter((q) => q.split === "tune" && q.hardPattern === pattern).length;
+    const testCount = hardQueries.filter((q) => q.split === "test" && q.hardPattern === pattern).length;
+    assert.equal(tuneCount, 3, `Expected 3 hard tune queries for pattern '${pattern}'`);
+    assert.equal(testCount, 3, `Expected 3 hard test queries for pattern '${pattern}'`);
   }
 
   for (const noiseTerm of ["LangChain", "DevOps", "WebSocket", "OpenAI", "CircleCI"]) {
@@ -132,12 +147,70 @@ test("Evaluation corpus meets Phase 2A schema, split, tier, category, noise, and
 test("Baseline file records verified bm25-only and hybrid schemas", () => {
   const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, "utf8"));
   assert.equal(baseline.schemaVersion, 1);
-  assert.equal(baseline.modes["bm25-only"]?.status, "verified");
-  assert.equal(baseline.modes["bm25-only"]?.splits?.overall?.queryCount, 50);
-  assert.equal(baseline.modes["bm25-only"]?.splits?.tune?.queryCount, 25);
-  assert.equal(baseline.modes["bm25-only"]?.splits?.test?.queryCount, 25);
-  assert.ok(baseline.modes["bm25-only"]?.corpusStats?.symbolEntitiesPerMemory > 0);
-  assert.ok("hybrid" in baseline.modes, "baseline.json must include hybrid mode slot");
+  assert.equal(baseline.corpusVersion, 2);
+  for (const mode of ["bm25-only", "hybrid"]) {
+    const entry = baseline.modes[mode];
+    assert.equal(entry?.status, "verified", `${mode} baseline must be verified`);
+    assert.equal(entry?.splits?.overall?.queryCount, 68);
+    assert.equal(entry?.splits?.tune?.queryCount, 34);
+    assert.equal(entry?.splits?.test?.queryCount, 34);
+    assert.equal(entry?.byDifficulty?.standard?.overall?.queryCount, 50);
+    assert.equal(entry?.byDifficulty?.hard?.overall?.queryCount, 18);
+    assert.equal(entry?.byDifficulty?.hard?.tune?.queryCount, 9);
+    assert.equal(entry?.byDifficulty?.hard?.test?.queryCount, 9);
+    assert.ok(entry?.corpusStats?.symbolEntitiesPerMemory > 0);
+    assert.ok(entry?.corpusStats?.autoExtractedSymbolsPerMemory > 0);
+    assert.ok(entry?.corpusStats?.knownNoiseSymbolsPerMemory > 0);
+  }
+});
+
+test("summarizeQueryResults separates standard and hard difficulty subsets and patterns while checkRegression gates on full test split", () => {
+  const records = [
+    evaluateQueryResult(
+      { id: "s1", split: "tune", category: "general", expectedKeys: ["k1"] },
+      ["k1"],
+      100
+    ),
+    evaluateQueryResult(
+      { id: "s2", split: "test", category: "general", expectedKeys: ["k2"] },
+      ["k2"],
+      120
+    ),
+    evaluateQueryResult(
+      { id: "h1", split: "tune", category: "general", difficulty: "hard", hardPattern: "paraphrase", expectedKeys: ["k3"] },
+      ["x", "k3"],
+      140
+    ),
+    evaluateQueryResult(
+      { id: "h2", split: "test", category: "file_symbol", difficulty: "hard", hardPattern: "two_hop", expectedKeys: ["k4"] },
+      ["x", "y", "z"],
+      160
+    ),
+  ];
+
+  const { splits, byDifficulty } = summarizeQueryResults(records);
+  assert.deepEqual(Object.keys(byDifficulty).sort(), [...VALID_DIFFICULTIES].sort());
+  assert.equal(splits.overall.queryCount, 4);
+  assert.equal(byDifficulty.standard.overall.queryCount, 2);
+  assert.equal(byDifficulty.standard.test.recallAt5, 1);
+  assert.equal(byDifficulty.hard.overall.queryCount, 2);
+  assert.equal(byDifficulty.hard.tune.queryCount, 1);
+  assert.equal(byDifficulty.hard.test.queryCount, 1);
+  assert.equal(byDifficulty.hard.test.recallAt5, 0);
+  assert.equal(byDifficulty.hard.byPattern.paraphrase.overall.recallAt5, 1);
+  assert.equal(byDifficulty.hard.byPattern.two_hop.test.recallAt5, 0);
+
+  // Informative hard:test summary is attached without overriding the authoritative full test split gate.
+  const base = makeModeEntry({ testCount: 40, testRecallAt5: 0.95, testRecallAt5Sum: 38, testMrr: 0.9, testMrrSum: 36 });
+  base.byDifficulty = { hard: { test: { queryCount: 9, recallAt1: 0.5, recallAt5: 0.8, mrr: 0.6 } } };
+  const curr = makeModeEntry({ testCount: 40, testRecallAt5: 0.95, testRecallAt5Sum: 38, testMrr: 0.9, testMrrSum: 36 });
+  curr.byDifficulty = { hard: { test: { queryCount: 9, recallAt1: 0.3, recallAt5: 0.4, mrr: 0.3 } } };
+
+  const outcome = checkRegression("bm25-only", curr, base);
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.hardTest?.queryCount, 9);
+  assert.equal(outcome.hardTest?.recallAt5.baseline, 0.8);
+  assert.equal(outcome.hardTest?.recallAt5.current, 0.4);
 });
 
 test("Metric computation computes exact recall@k, MRR, average tokens, p95 tokens, and forbidden hits", () => {

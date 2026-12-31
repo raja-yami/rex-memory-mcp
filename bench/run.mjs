@@ -452,7 +452,7 @@ async function runModeBenchmark(mode, corpus, options) {
       explicitSymbolsById,
       corpus.knownNoiseTerms
     );
-    const { splits, byCategory } = summarizeQueryResults(queryRecords);
+    const { splits, byCategory, byDifficulty } = summarizeQueryResults(queryRecords);
 
     return {
       mode,
@@ -465,6 +465,7 @@ async function runModeBenchmark(mode, corpus, options) {
       corpusStats,
       splits,
       byCategory,
+      byDifficulty,
       queries: queryRecords,
     };
   } finally {
@@ -560,6 +561,15 @@ async function main() {
             process.stdout.write(
               `  test.${c.metric}: baseline=${c.baseline.toFixed(4)} current=${c.current.toFixed(4)} ` +
                 `(relDrop=${c.relativeDropPct.toFixed(2)}%, queryDrop=${c.queryDrop.toFixed(4)})\n`
+            );
+          }
+          if (outcome.hardTest) {
+            const h = outcome.hardTest;
+            process.stdout.write(
+              `  [info] hard:test (N=${h.queryCount}): ` +
+                `R@1 ${h.recallAt1.baseline.toFixed(4)}->${h.recallAt1.current.toFixed(4)}, ` +
+                `R@5 ${h.recallAt5.baseline.toFixed(4)}->${h.recallAt5.current.toFixed(4)}, ` +
+                `MRR ${h.mrr.baseline.toFixed(4)}->${h.mrr.current.toFixed(4)}\n`
             );
           }
         } else {
