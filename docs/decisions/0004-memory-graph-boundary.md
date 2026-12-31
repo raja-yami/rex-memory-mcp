@@ -1,120 +1,66 @@
-# ADR 0004: Batas Memory Graph, Rex tidak menjadi Code Graph
-Status: proposed (menunggu tinjauan User)
+# ADR 0004: Memory Graph Boundary (Rex Does Not Become a Code Graph)
+
+Status: accepted (task 2.0, Phase 2). Decided by the User.
+
 Date: 2026-12-31
-Basis: Graphify v0.9.139 (cabang `v8`) dibandingkan dengan Rex v0.2.0 (commit `e89f2fc`)
+
+Basis: Graphify v0.9.139 (`v8` branch) compared against Rex v0.2.0 (commit `e89f2fc`)
+
 ## Context
-Rex Memory MCP menyimpan memori proyek bagi agen coding: keputusan desain, konvensi, perbaikan bug,
-dan rencana kerja. Alat graf kode seperti Graphify memetakan struktur kode dari AST (fungsi, kelas,
-hubungan `imports` dan `calls`). Keduanya berbeda, dan Rex tidak perlu menjadi yang kedua untuk
-berguna.
 
-Graphify membangun graf kode dengan AST tree-sitter lokal. Setiap edge ditandai `EXTRACTED`,
-`INFERRED`, atau `AMBIGUOUS`, dan edge hanya digambar bila sebuah nama ter-resolve ke tepat satu
-deklarasi (docs.graphify.com, halaman Edges and provenance dan How code dependencies are found).
-Paket intinya membawa 26 paket tree-sitter (metadata PyPI `graphifyy`). Produk memorinya yang
-hosted (fakta berjangkar pada entitas kode, penanda "kode berubah setelah disimpan") butuh akun dan
-server, sehingga bukan pola yang dapat dipakai Rex secara lokal.
+Rex Memory MCP stores project memory for coding agents: design decisions, conventions, bug fixes, and working plans. Code-graph tools such as Graphify map code structure from ASTs (functions, classes, `imports`, and `calls` relationships). The two solve different problems, and Rex does not need to become the latter to be useful.
 
-Kondisi kode Rex pada `e89f2fc`:
+Graphify builds its code graph with local tree-sitter AST parsing. Each edge carries an `EXTRACTED`, `INFERRED`, or `AMBIGUOUS` provenance label, and edges are drawn only when a name resolves to exactly one declaration (`docs.graphify.com`, pages *Edges and provenance* and *How code dependencies are found*). Its core package ships 26 tree-sitter packages (PyPI metadata for `graphifyy`). Its hosted memory product (facts anchored to code entities, "code changed since stored" markers) requires an account and server, so it is not a pattern Rex can adopt locally.
 
-1. **Tautan tanpa label asal.** Field eksplisit dari agen (`src/core/code-extractor.ts:45-55`) dan
-   hasil regex (`:57-94`) masuk ke himpunan yang sama, lalu ditulis identik
-   (`src/storage/sqlite/sqlite-adapter.ts:387-402`). `memory_entities.relation_type` bernilai
-   `MODIFIES_FILE` untuk setiap file yang hanya disebut, dan `MENTIONS_SYMBOL` untuk simbol, kode
-   galat, dan topik sekaligus (`:389,393,397,401`).
-2. **Ekstraktor simbol berisik.** `CAMEL_OR_PASCAL_REGEX` (`code-extractor.ts:14-15`) hanya punya
-   delapan kata henti (`:20-29`) dan batas 25 simbol (`:74,82,91`). Pada tiga kalimat uji (bukan
-   data nyata), `LangChain`, `DevOps`, dan `WebSocket` tercatat sebagai simbol, sedangkan `OpenAI`
-   dan `CircleCI` terlewat.
-3. **Tautan file tidak pernah diperiksa.** `normalizeRelativeFilePath` murni leksikal
-   (`src/core/repo-resolver.ts:229-243`). Tidak ada pemeriksaan keberadaan berkas pada tautan memori
-   di seluruh `src/`. Memori yang merujuk file yang dihapus atau dipindahkan tetap aktif dan tetap
-   mendapat dorongan skor. Pemakaian `fs` di resolver hanya untuk akar proyek dan remote git
-   (`:259-326`). Tidak ada `child_process` di `src/`.
-4. **`memory_edges` hanya-tulis.** Satu-satunya SQL pada tabel itu adalah `INSERT`
-   (`sqlite-adapter.ts:1290`), dipanggil untuk `SUPERSEDES` (`:412,690`) dan `CONFLICTS_WITH`
-   (`:422`). Tipe `MODIFIES_FILE`, `MENTIONS_SYMBOL`, dan `CONSOLIDATED_FROM` ada di CHECK
-   (`src/storage/sqlite/schema.ts:117`) tetapi tidak pernah dimasukkan ke tabel ini, dan
-   `src/pipeline/stage6-retrieve.ts` tidak merujuknya.
-5. **Ekspansi graf satu langkah dari sisi kueri.** `stage6-retrieve.ts:92-103` memanggil
-   `findMemoriesByEntities` (`sqlite-adapter.ts:591-626`: maksimal 40 nama, `LIMIT 50`, urut
-   `updated_at DESC`). Bonusnya datar +0,08 (`stage6-retrieve.ts:194`).
-6. **Huruf kecil pada entitas.** Nama entitas file, simbol, kode galat, dan topik dijadikan huruf
-   kecil saat ditulis (`sqlite-adapter.ts:388,392,396,400`) dan saat dicari (`:598-603`). Id entitas
-   adalah hash dari nama berhuruf kecil itu (`:1248-1271`).
-7. **`validity_score` statis.** Ditetapkan sekali dari otoritas
-   (`src/pipeline/stage2-classify.ts:15,34`) dan hanya dibaca (`stage6-retrieve.ts:211`).
+State of the Rex codebase at `e89f2fc`:
 
-Tanpa batas desain yang jelas, upaya mengambil inspirasi dari graf kode berisiko menyeret Rex ke
-parser AST berat dan dependensi eksternal, sementara fungsi memori intinya belum matang.
+1. **Links carry no provenance.** Explicit fields sent by the agent (`src/core/code-extractor.ts:45-55`) and regex matches (`:57-94`) are merged into the same set and written identically (`src/storage/sqlite/sqlite-adapter.ts:387-402`). `memory_entities.relation_type` records `MODIFIES_FILE` even for files that are only mentioned, and `MENTIONS_SYMBOL` for symbols, error codes, and topics alike (`:389,393,397,401`).
+2. **Symbol extraction is noisy.** `CAMEL_OR_PASCAL_REGEX` (`code-extractor.ts:14-15`) has only eight stop words (`:20-29`) and a 25-symbol cap (`:74,82,91`). On three sample sentences (not production data), `LangChain`, `DevOps`, and `WebSocket` were captured as symbols while `OpenAI` and `CircleCI` were missed.
+3. **File links are never verified.** `normalizeRelativeFilePath` is purely lexical (`src/core/repo-resolver.ts:229-243`). Nothing in `src/` checks whether linked files still exist. Memories pointing to deleted or moved files stay active and keep receiving a score boost. `fs` calls in the resolver only detect project roots and git remotes (`:259-326`), and `src/` has no `child_process` calls.
+4. **`memory_edges` is write-only.** The only SQL touching the table is `INSERT` (`sqlite-adapter.ts:1290`), used for `SUPERSEDES` (`:412,690`) and `CONFLICTS_WITH` (`:422`). `MODIFIES_FILE`, `MENTIONS_SYMBOL`, and `CONSOLIDATED_FROM` appear in the CHECK constraint (`src/storage/sqlite/schema.ts:117`) but are never inserted, and `src/pipeline/stage6-retrieve.ts` never queries the table.
+5. **Graph expansion is single-hop from the query side only.** `stage6-retrieve.ts:92-103` calls `findMemoriesByEntities` (`sqlite-adapter.ts:591-626`: up to 40 names, `LIMIT 50`, ordered by `updated_at DESC`), awarding a flat `+0.08` bonus (`stage6-retrieve.ts:194`).
+6. **Entity names are lowercased.** File, symbol, error code, and topic names are lowercased on write (`sqlite-adapter.ts:388,392,396,400`) and lookup (`:598-603`). Entity IDs are hashes of those lowercased names (`:1248-1271`).
+7. **`validity_score` is static.** It is assigned once from authority (`src/pipeline/stage2-classify.ts:15,34`) and only read during retrieval (`stage6-retrieve.ts:211`).
+
+Without an explicit design boundary, borrowing ideas from code-graph tools risks pulling heavy AST parsers and runtime dependencies into Rex while its core memory functions are still maturing.
+
 ## Decision
-Rex memposisikan diri sebagai **Memory Graph**, bukan **Code Graph**. Ini bukan sekadar menolak
-meniru Graphify. Seluruh rekayasa difokuskan pada kekuatan fungsi memorinya sendiri: akurasi
-recall, kejelasan asal bukti, kesehatan tautan, penghindaran memori basi, dan kemudahan pemakaian
-bagi agen coding.
 
-**Arah**
-1. **Fungsi inti harus bekerja dan terukur.** Prioritas ada pada recall, provenance, kesehatan
-   tautan, dan pembersihan memori basi, bukan perluasan ke analisis struktur kode.
-2. **Sumber kebenaran struktur kode tetap kode asli dan alat graf kode.** Rex tidak membuat node
-   fungsi atau kelas, tidak membuat edge `calls` atau `imports`, dan tidak menambah parser AST berat
-   (seperti tree-sitter), algoritma komunitas berat (Leiden atau Louvain), atau ingest multimodal.
-3. **Bentuk graf Rex adalah tautan berprovenance dan relasi antar-memori.** Tautan ke entitas
-   `file`, `symbol`, `error_code`, dan `topic` adalah penunjuk yang boleh basi, dan asalnya wajib
-   dibedakan: `explicit` (dari agen), `extracted` (regex ketat), atau `heuristic`. Perubahan bobot
-   skor dan migrasi skema untuk provenance (v3 ke v4) menunggu bukti dari benchmark `bench/` yang
-   akan dibuat, serta cadangan sebelum migrasi.
+Rex positions itself as a **Memory Graph**, not a **Code Graph**. This is not merely a refusal to copy Graphify; it concentrates engineering effort on making Rex's own memory functions strong and measurable: recall accuracy, clear provenance, link health, stale-memory avoidance, and ergonomics for coding agents.
 
-**Keputusan konkret**
-4. **Deteksi tautan file basi (`check_links`).** Tersedia di dua tempat: parameter opt-in
-   `check_links` pada `memory_status` (nonaktif bawaan, sehingga jalur baca-saja tetap cepat dan
-   keluaran normal tidak berubah), dan bagian ringkasan pada CLI `--report` (`MEMORY_REPORT.md`).
-   Pemeriksaan memakai `fs.lstatSync` di bawah `canonicalRoot`, tanpa mengikuti symlink, dengan
-   jalur yang di-resolve wajib tetap di bawah root. Hasilnya petunjuk. Rex tidak menghapus atau
-   mengarsipkan memori secara otomatis.
-5. **Ekspor Markdown.** Format utama adalah **satu berkas ringkas** yang nyaman dibaca manusia dan
-   agen, berdampingan dengan JSONL. Satu berkas per memori dicatat sebagai alternatif masa depan
-   bila dibutuhkan.
-6. **Tanpa `child_process` git sampai v1.0.** Pemeriksaan tautan dan diagnostik murni berbasis `fs`
-   dan SQLite lokal. Bila pengguna butuh penanda commit, cukup lewat konvensi tag atau teks ringan.
-7. **Normalisasi huruf kecil entitas dipertahankan sementara.** Itu menjaga id entitas lama tidak
-   berubah dan kompatibilitas tetap terjaga. `check_links` wajib membaca `file_paths_json` yang
-   berhuruf asli, bukan nama entitas. Evaluasi normalisasi yang peka huruf (Linux dan macOS)
-   dilakukan bersamaan dengan rencana migrasi skema v3 ke v4, setelah ada bukti dari benchmark.
-8. **Traversal di jalur `memory_retrieve` dibatasi maksimal 2 hop** (`WITH RECURSIVE`), dengan
-   fan-out berbatas dan penekanan entitas hub. Ia hanya diaktifkan bila terbukti menaikkan
-   recall@5 atau MRR di `bench/` tanpa regresi latensi atau ukuran hasil.
-9. **Laporan diagnostik (`--report`) bersifat lokal, baca-saja, deterministik, dan tanpa LLM.**
-   Isinya dibangun dari agregasi SQLite lokal lewat jalur baca-saja (ADR 0002), tanpa menulis ke
-   disk. Pengguna yang ingin menyimpannya mengalihkan keluaran sendiri.
-10. **Interoperabilitas tanpa ketergantungan runtime.** Kerja berdampingan dengan alat graf kode
-    lewat panduan aturan agen (`docs/agents/`, belum ada) dan berkas ekspor. Pembacaan artefak graf
-    eksternal (misalnya `graphify-out/graph.json`) ditunda sampai pasca-1.0. Bila dikerjakan, ia
-    opt-in, berbatas ukuran, hanya di dalam root yang lolos `REX_ALLOWED_ROOTS`, dan diperlakukan
-    sebagai data tidak tepercaya.
-11. **Batas runtime dan keamanan tetap berlaku.** Tidak ada fitur yang membutuhkan jaringan, server
-    multi-pengguna, LLM lokal, atau API eksternal. Batas `docs/TRUST-MODEL.md`, ADR 0002 (baca-saja),
-    dan ADR 0003 dipatuhi, dan setiap opsi baru nonaktif secara bawaan.
+### Direction
+
+1. **Core memory functions must work and be measured.** Priority goes to recall quality, link provenance, link health, and stale-memory handling rather than expanding into code-structure analysis.
+2. **Source code and code-graph tools remain the source of truth for code structure.** Rex does not create function or class nodes, does not emit `calls` or `imports` edges, and does not add heavy AST parsers (such as tree-sitter), heavy community-detection algorithms (Leiden or Louvain), or multimodal ingestion.
+3. **Rex's graph consists of provenance-tagged entity links and memory-to-memory edges.** Links to `file`, `symbol`, `error_code`, and `topic` entities are pointers that may go stale, and their origin must be distinguished: `explicit` (sent by the agent), `extracted` (strict regex), or `heuristic`. Scoring weight changes and the schema migration for provenance (v3 to v4) wait for benchmark evidence from `bench/` and pre-migration automatic backups.
+
+### Concrete decisions
+
+4. **Stale file-link detection (`check_links`).** Exposed in two places: an opt-in `check_links` parameter on `memory_status` (off by default, keeping the read-only path fast and normal output unchanged) and a summary section in the CLI `--report` (`MEMORY_REPORT.md`). Checks use `fs.lstatSync` under `canonicalRoot` without following symlinks, require resolved paths to remain under the root, and cap `stat` operations per call (~500) to bound latency on large repositories. Results are advisory only; Rex never deletes or archives memories automatically.
+5. **Markdown export.** The primary Markdown export format is a **single compact file** readable by both humans and agents, alongside JSONL. One-file-per-memory export is recorded as a future alternative if needed.
+6. **No `child_process` git calls before v1.0.** Link checks and diagnostics remain strictly filesystem (`fs`) and local SQLite based. Commit references, if desired, use lightweight tags or text conventions.
+7. **Entity lowercasing is kept for now.** Keeping lowercased entity names preserves existing entity ID hashes and compatibility. `check_links` must read original-case paths from `file_paths_json`, not lowercased entity names. Case-sensitive normalization for Linux and macOS will be evaluated together with the v3-to-v4 schema migration once benchmark data exists.
+8. **Retrieval graph traversal is capped at 2 hops.** Traversal in `memory_retrieve` uses `WITH RECURSIVE` with bounded depth (max 2), bounded fan-out, and hub-entity suppression. It is only enabled in production if `bench/` proves higher `recall@5` or `MRR` without latency or response-size regressions.
+9. **Diagnostic reports (`--report`) are local, read-only, deterministic, and LLM-free.** Output is built from local SQLite aggregations over the read-only path (ADR 0002) and printed to stdout without writing to disk; operators redirect output to a file if desired.
+10. **Interoperability without runtime coupling.** Coexistence with code-graph tools is handled via agent-rule guides (`docs/agents/`, planned) and exported files. Reading external graph artifacts (such as `graphify-out/graph.json`) is deferred until post-1.0; if ever added, it must be opt-in, size-bounded, restricted to roots passing `REX_ALLOWED_ROOTS`, and treated as untrusted data.
+11. **Runtime and security boundaries remain in force.** No feature may require networking, multi-user servers, a local LLM, or external APIs. `docs/TRUST-MODEL.md`, ADR 0002 (read-only path), and ADR 0003 continue to apply, and all new options remain off by default.
+
 ## Alternatives considered
-- **Menambah parser AST (tree-sitter) di Rex.** Ditolak. Ia membawa banyak dependensi native dan
-  menjawab pertanyaan yang bukan tugas Rex.
-- **Membaca `graph.json` sekarang.** Ditunda. Berkasnya bisa besar (bertentangan dengan low-RAM),
-  fieldnya bervariasi antar rilis, dan isinya masuk ke konteks agen sebagai data luar.
-- **Memperbaiki ekstraktor di tempat tanpa provenance.** Ditolak untuk sekarang. Tanpa label asal,
-  perubahan regex tidak bisa dibuktikan memperbaiki recall dan tidak bisa dipisahkan dari tautan
-  eksplisit milik agen.
+
+- **Embedding tree-sitter AST parsers in Rex.** Rejected. It adds heavy native dependencies and answers structural questions outside Rex's scope.
+- **Reading `graph.json` now.** Deferred. Files can be large (conflicting with low-RAM goals), fields vary across releases, and labels enter agent context as untrusted external data.
+- **Tightening the regex extractor in place without provenance.** Rejected for now. Without origin labels, regex changes cannot be separated from agent-supplied links or proven to help recall.
+
 ## Consequences
-- Rex tidak memikul beban build dan runtime parser lintas bahasa, dan tetap ringan di
-  Windows, Linux, dan macOS dengan Node 22, 24, dan 26.
-- Setiap usaha rekayasa langsung menaikkan kualitas memori: kebisingan simbol turun, tautan basi
-  tertangkap, `memory_edges` mulai dimanfaatkan, dan ada laporan yang deterministik.
-- Rex tidak menjawab pertanyaan struktur kode murni (misalnya "fungsi mana yang memanggil X").
-  Untuk itu, pengguna dan agen memakai alat graf kode atau pencarian kode biasa secara berdampingan.
-- Keputusan ini tidak mengubah kode, skema, atau kontrak MCP. Ia hanya menetapkan arah dan batas.
-  Tugas turunan diusulkan dan disetujui secara terpisah.
-## Revisit Criteria
-Keputusan ini ditinjau ulang bila:
-- benchmark `bench/` menunjukkan traversal 2-hop menaikkan recall@5 atau MRR secara berarti tanpa
-  regresi latensi atau ukuran hasil, atau
-- muncul kebutuhan nyata dari pengguna untuk membaca `graphify-out/graph.json` atau untuk jangkar
-  commit berbasis git.
+
+- Rex avoids cross-language parser build and runtime overhead and stays lightweight on Windows, Linux, and macOS across Node 22, 24, and 26.
+- Engineering effort directly improves memory quality: lower symbol noise, visible stale links, active use of `memory_edges`, and deterministic diagnostic reporting.
+- Rex does not answer pure code-structure questions (such as "which functions call X"). Users and agents pair Rex with code-graph tools or regular code search for those queries.
+- This decision changes no code, schema, or MCP contract by itself; follow-up tasks are tracked and approved separately.
+
+## Revisit criteria
+
+This decision should be revisited if:
+
+- `bench/` evidence shows that bounded 2-hop memory traversal is insufficient and deeper traversal or AST-level code-structure signals are needed to meaningfully improve retrieval, or
+- concrete user demand emerges for opt-in ingestion of `graphify-out/graph.json` or `git`-backed commit anchors.
