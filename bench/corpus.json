@@ -1,0 +1,1103 @@
+{
+  "schemaVersion": 1,
+  "corpusVersion": 1,
+  "description": "Rex Memory MCP Phase 2A evaluation corpus covering 4 memory tiers, 5 mandatory query categories, strict tune/test split (25/25), entity noise terms, stale file links, and conflict/supersede chains.",
+  "knownNoiseTerms": [
+    "LangChain",
+    "DevOps",
+    "WebSocket",
+    "OpenAI",
+    "CircleCI",
+    "GraphQL",
+    "HuggingFace",
+    "FastAPI",
+    "RabbitMQ",
+    "CloudFlare"
+  ],
+  "workspaceFiles": [
+    "src/storage/sqlite-adapter.ts",
+    "src/storage/wal-checkpoint.ts",
+    "src/storage/migration-runner.ts",
+    "src/storage/cache-lru.ts",
+    "src/server/stdio-transport.ts",
+    "src/server/mcp-router.ts",
+    "src/server/shutdown-hook.ts",
+    "src/auth/eddsa-verifier.ts",
+    "src/auth/session-guard.ts",
+    "src/config/env-loader.ts",
+    "src/config/roots-guard.ts",
+    "src/config/authority-policy.ts",
+    "src/pipeline/ingest-stage.ts",
+    "src/pipeline/conflict-stage.ts",
+    "src/pipeline/retrieve-stage.ts",
+    "src/pipeline/token-packer.ts",
+    "src/pipeline/prune-stage.ts",
+    "src/embeddings/onnx-worker.ts",
+    "src/embeddings/bm25-fallback.ts",
+    "src/embeddings/index-meta.ts",
+    "src/core/repo-identity.ts",
+    "src/core/entity-extractor.ts",
+    "src/core/logger.ts",
+    "src/core/retry-policy.ts",
+    "src/cli/reindex-cmd.ts",
+    "src/cli/warmup-cmd.ts",
+    ".github/workflows/ci.yml",
+    "tsconfig.json",
+    "package.json",
+    "README.md"
+  ],
+  "memories": [
+    {
+      "key": "mem.storage.sqlite_wal",
+      "tier": "semantic",
+      "topic_key": "storage.journal_mode",
+      "content": "Primary repository storage uses node:sqlite in WAL journal mode with busy_timeout set to 5000ms and BEGIN IMMEDIATE transactions to prevent lock contention across concurrent IDE windows.",
+      "file_paths": ["src/storage/sqlite-adapter.ts", "src/storage/wal-checkpoint.ts"],
+      "symbols": ["SqliteAdapter", "runWalCheckpoint"],
+      "tags": ["sqlite", "wal", "concurrency"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.storage.readonly_immutable",
+      "tier": "semantic",
+      "topic_key": "storage.readonly_open",
+      "content": "Read-only inspection opens memory.db with readOnly true and adds immutable query flag when no -wal or -shm sidecar files exist, ensuring zero sidecar creation and untouched file hashes.",
+      "file_paths": ["src/storage/sqlite-adapter.ts"],
+      "symbols": ["openReadOnlyAdapter", "isInitialized"],
+      "tags": ["readonly", "integrity"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.storage.lru_invalidation",
+      "tier": "semantic",
+      "topic_key": "cache.invalidation",
+      "content": "Query cache keys are validated against SQLite PRAGMA data_version on every lookup so writes made by a sibling IDE process immediately invalidate stale LRU cache entries.",
+      "file_paths": ["src/storage/cache-lru.ts", "src/storage/sqlite-adapter.ts"],
+      "symbols": ["HotQueryCache", "getDataVersion"],
+      "tags": ["cache", "multi-window"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.server.stdio_logging",
+      "tier": "procedural",
+      "topic_key": "mcp.stdio_logging",
+      "content": "Never emit logs or banners to stdout in MCP stdio servers because JSON-RPC framing shares stdout. Route all diagnostic warnings and errors strictly to stderr.",
+      "file_paths": ["src/server/stdio-transport.ts", "src/core/logger.ts"],
+      "symbols": ["installStdioGuard"],
+      "tags": ["mcp", "stdio", "logging"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.auth.eddsa_keys",
+      "tier": "semantic",
+      "topic_key": "auth.signing_algorithm",
+      "content": "Short-lived API bearer tokens are signed and verified using EdDSA Ed25519 keys with strict clock skew tolerance of 30 seconds and automatic key ID rotation checks.",
+      "file_paths": ["src/auth/eddsa-verifier.ts"],
+      "symbols": ["verifyEddsaToken", "ERR_KEY_EXPIRED"],
+      "tags": ["auth", "security", "tokens"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.pipeline.token_safety_margin",
+      "tier": "semantic",
+      "topic_key": "retrieval.token_budget",
+      "content": "Response token packing applies a deterministic heuristic estimator with a 5 percent upward safety margin and drops trailing metadata arrays before omitting entire memory records.",
+      "file_paths": ["src/pipeline/token-packer.ts"],
+      "symbols": ["packWithinTokenBudget", "estimateTokens"],
+      "tags": ["tokens", "budget"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.embeddings.idle_unload",
+      "tier": "semantic",
+      "topic_key": "embeddings.lifecycle",
+      "content": "Quantized ONNX feature-extraction pipeline loads lazily in the background without blocking stdio responses and releases memory after 5 minutes of inactivity once in-flight inferences finish.",
+      "file_paths": ["src/embeddings/onnx-worker.ts"],
+      "symbols": ["OnnxWorkerProvider", "unloadIdleModel"],
+      "tags": ["onnx", "memory", "lifecycle"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.embeddings.dim_mismatch",
+      "tier": "episodic",
+      "topic_key": "bug.embedding_dim_mismatch",
+      "content": "Changing REX_EMBEDDING_DIMS from 384 to 768 on an existing vec0 table caused silent retrieval errors. Guarded by comparing configured dims against stored rex_meta and vec0 DDL, falling back to BM25.",
+      "file_paths": ["src/embeddings/index-meta.ts", "src/embeddings/bm25-fallback.ts"],
+      "symbols": ["getEmbeddingIndexState", "ERR_DIM_MISMATCH"],
+      "tags": ["bug", "embeddings", "dimensions"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.config.allowed_roots",
+      "tier": "procedural",
+      "topic_key": "trust.allowed_roots",
+      "content": "Enforce REX_ALLOWED_ROOTS on both the client-supplied project_path and its resolved Git repository root so subfolder entries inside monorepos cannot bypass root boundaries. Never echo allowed roots in errors.",
+      "file_paths": ["src/config/roots-guard.ts", "src/core/repo-identity.ts"],
+      "symbols": ["assertProjectAllowed", "PROJECT_PATH_NOT_ALLOWED"],
+      "tags": ["security", "trust", "roots"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.config.max_authority",
+      "tier": "procedural",
+      "topic_key": "trust.max_authority",
+      "content": "When REX_MAX_AUTHORITY is configured, reject the entire memory_store batch atomically with AUTHORITY_EXCEEDS_LIMIT if any entry exceeds the limit. Do not silently downgrade client authority.",
+      "file_paths": ["src/config/authority-policy.ts"],
+      "symbols": ["assertAuthorityWithinLimit", "AUTHORITY_EXCEEDS_LIMIT"],
+      "tags": ["security", "authority"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.working.phase2a_benchmark",
+      "tier": "working",
+      "session_id": "sess-bench-active",
+      "topic_key": "plan.phase2a_benchmark",
+      "content": "Active task builds a 50-query retrieval benchmark split into tune and test sets with BM25-only and hybrid ONNX runners plus a CI regression gate blocking drops over 5 percent or 2 queries.",
+      "file_paths": [".github/workflows/ci.yml", "package.json"],
+      "symbols": ["checkRegression"],
+      "tags": ["phase-2a", "benchmark", "ci"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.working.release_checklist",
+      "tier": "working",
+      "session_id": "sess-bench-active",
+      "topic_key": "plan.release_notes",
+      "content": "Prepare 0.3.0 upgrade notes covering benchmark baseline methodology, stale link inspection opt-in behavior, and read-only status reporting changes before requesting tag approval.",
+      "file_paths": ["README.md"],
+      "symbols": [],
+      "tags": ["release", "docs"],
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.working.previous_session_cleanup",
+      "tier": "working",
+      "session_id": "sess-bench-prev",
+      "topic_key": "plan.cleanup_helpers",
+      "content": "Completed splitting legacy monolithic integration test file into focused suites per subsystem without changing assertion counts or skipping any cases.",
+      "file_paths": ["tsconfig.json"],
+      "symbols": [],
+      "tags": ["testing", "refactor"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.episodic.sqlite_busy_retry",
+      "tier": "episodic",
+      "topic_key": "bug.sqlite_busy_lock",
+      "content": "Rapid parallel writes triggered SQLITE_BUSY under default journal locking. Switching to WAL mode with synchronous NORMAL and a 5000ms busy timeout eliminated transient lock failures in stress runs.",
+      "file_paths": ["src/storage/sqlite-adapter.ts"],
+      "symbols": ["SQLITE_BUSY"],
+      "tags": ["bug", "sqlite", "locking"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.episodic.fts_dot_extension",
+      "tier": "episodic",
+      "topic_key": "bug.fts_extension_noise",
+      "content": "Querying tsup.config.ts matched every .ts record because standalone extension tokens were emitted into FTS5 OR clauses. Omitting trailing file extensions outside exact phrases fixed precision.",
+      "file_paths": ["src/pipeline/retrieve-stage.ts"],
+      "symbols": ["buildSafeFts5Query"],
+      "tags": ["bug", "fts5", "bm25"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.episodic.shutdown_hanging_stdin",
+      "tier": "episodic",
+      "topic_key": "bug.graceful_shutdown",
+      "content": "MCP child processes stayed alive on Windows after transport close while waiting on background ONNX disposal. Adding a 1500ms bounded shutdown race on stdin end and close prevented orphan processes.",
+      "file_paths": ["src/server/shutdown-hook.ts", "src/server/stdio-transport.ts"],
+      "symbols": ["gracefulShutdown", "EPIPE"],
+      "tags": ["bug", "windows", "lifecycle"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.episodic.enoeent_missing_dir",
+      "tier": "episodic",
+      "topic_key": "bug.missing_models_dir",
+      "content": "First-time warmup threw ENOENT when the models cache folder did not exist yet on a clean CI runner. Creating the directory recursively right before model initialization fixed clean installs.",
+      "file_paths": ["src/cli/warmup-cmd.ts", "src/embeddings/onnx-worker.ts"],
+      "symbols": ["ENOENT"],
+      "tags": ["bug", "ci", "warmup"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.episodic.ts_strict_indexed",
+      "tier": "episodic",
+      "topic_key": "bug.typescript_unchecked_index",
+      "content": "Enabling noUncheckedIndexedAccess raised TS2532 errors across array destructuring in the token packer and retry queue loops. Guarded element reads before computing density scores.",
+      "file_paths": ["tsconfig.json", "src/pipeline/token-packer.ts"],
+      "symbols": ["TS2532"],
+      "tags": ["typescript", "strict"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.episodic.econnreset_retry",
+      "tier": "episodic",
+      "topic_key": "bug.network_retry_backoff",
+      "content": "Transient ECONNRESET failures during model artifact fetching triggered tight retry storms. Added exponential backoff capped at 60 seconds with jitter in RetryPolicyQueue.",
+      "file_paths": ["src/core/retry-policy.ts"],
+      "symbols": ["RetryPolicyQueue", "ECONNRESET"],
+      "tags": ["network", "retry", "backoff"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.procedural.zero_runtime_deps",
+      "tier": "procedural",
+      "topic_key": "deps.minimal_runtime",
+      "content": "Avoid adding heavy native parsers or new runtime dependencies to keep installation portable across Windows, Linux, and macOS on Node 22 through 26.",
+      "file_paths": ["package.json"],
+      "symbols": [],
+      "tags": ["dependencies", "portability"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.procedural.reindex_cli_only",
+      "tier": "procedural",
+      "topic_key": "cli.reindex_boundary",
+      "content": "Vector index rebuild via --reindex is strictly a CLI operation and must never be exposed as an MCP tool, preventing untrusted or accidental heavy downloads during interactive agent turns.",
+      "file_paths": ["src/cli/reindex-cmd.ts", "src/server/mcp-router.ts"],
+      "symbols": ["runReindexCommand"],
+      "tags": ["cli", "security", "reindex"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.procedural.migration_transaction",
+      "tier": "procedural",
+      "topic_key": "storage.migration_rules",
+      "content": "Every SQLite schema version bump must execute inside a single transaction, remain idempotent when retried, and preserve existing memory text and audit log rows unchanged.",
+      "file_paths": ["src/storage/migration-runner.ts"],
+      "symbols": ["runSchemaMigration"],
+      "tags": ["migration", "sqlite", "safety"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.procedural.english_concise_entries",
+      "tier": "procedural",
+      "topic_key": "memory.authoring_style",
+      "content": "Write stored memory entries and retrieval queries in concise technical English under 180 tokens so the default English MiniLM 256-token window and BM25 index stay aligned.",
+      "file_paths": ["README.md"],
+      "symbols": [],
+      "tags": ["conventions", "retrieval"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.procedural.no_child_git",
+      "tier": "procedural",
+      "topic_key": "arch.no_git_subprocess",
+      "content": "Do not spawn git child processes before v1.0 for link checks or diagnostics. Rely strictly on filesystem lstat inspections and local SQLite metadata tables.",
+      "file_paths": ["src/core/repo-identity.ts"],
+      "symbols": [],
+      "tags": ["architecture", "security"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.semantic.worktree_repo_id",
+      "tier": "semantic",
+      "topic_key": "repo.identity_hash",
+      "content": "When worktree sharing is enabled, repo identity hashes the normalized git origin URL preserving path case and non-default ports so linked clones share one database cleanly.",
+      "file_paths": ["src/core/repo-identity.ts"],
+      "symbols": ["RepoIdentityResolver", "computeRepoHash"],
+      "tags": ["repo", "worktree", "identity"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.semantic.prune_consolidation",
+      "tier": "semantic",
+      "topic_key": "pipeline.consolidation",
+      "content": "Running prune with prepare_consolidation strategy groups three or more episodic memories sharing a topic key into a candidate cluster preview without mutating or deleting any records.",
+      "file_paths": ["src/pipeline/prune-stage.ts"],
+      "symbols": ["findEpisodicClusters"],
+      "tags": ["pruning", "episodic", "consolidation"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.semantic.entity_lowercasing",
+      "tier": "semantic",
+      "topic_key": "graph.entity_normalization",
+      "content": "Entity graph rows normalize file paths, symbols, error codes, and topic keys to lowercase before hashing IDs, while memories.file_paths_json keeps original path casing for disk checks.",
+      "file_paths": ["src/core/entity-extractor.ts", "src/storage/sqlite-adapter.ts"],
+      "symbols": ["extractCodeEntities", "upsertEntity"],
+      "tags": ["graph", "entities", "casing"],
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.noise.langchain_prompt",
+      "tier": "semantic",
+      "topic_key": "eval.langchain_rejection",
+      "content": "We evaluated LangChain and rejected adding it for prompt orchestration because its dependency tree exceeds our low-RAM budget and adds unnecessary abstraction over stdio MCP handlers.",
+      "file_paths": ["src/server/mcp-router.ts"],
+      "symbols": [],
+      "tags": ["evaluation", "architecture"],
+      "meta": { "noiseTerms": ["LangChain"] },
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.noise.langchain_chunker",
+      "tier": "episodic",
+      "topic_key": "eval.chunking_benchmark",
+      "content": "Compared custom deterministic token budgeting against LangChain recursive text splitters on API docs; LangChain splitters broke fenced TypeScript code blocks and slowed ingestion noticeably.",
+      "file_paths": ["src/pipeline/token-packer.ts"],
+      "symbols": [],
+      "tags": ["evaluation", "tokens"],
+      "meta": { "noiseTerms": ["LangChain"] },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.noise.devops_matrix",
+      "tier": "procedural",
+      "topic_key": "ci.devops_matrix",
+      "content": "Our DevOps pipeline executes typecheck, build, and full tests across Ubuntu, Windows, and macOS on Node 22, 24, and 26 before allowing release tags on main.",
+      "file_paths": [".github/workflows/ci.yml"],
+      "symbols": [],
+      "tags": ["ci", "matrix"],
+      "meta": { "noiseTerms": ["DevOps"] },
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.noise.devops_secrets",
+      "tier": "procedural",
+      "topic_key": "security.devops_secrets",
+      "content": "DevOps policy forbids committing API keys, local SQLite databases, or raw session logs into git history; store runtime credentials outside repository roots.",
+      "file_paths": ["README.md"],
+      "symbols": [],
+      "tags": ["security", "secrets"],
+      "meta": { "noiseTerms": ["DevOps"] },
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.noise.websocket_streaming",
+      "tier": "semantic",
+      "topic_key": "transport.websocket_note",
+      "content": "Unlike WebSocket servers that manage multiplexed remote sockets, Rex communicates purely over local stdin and stdout pipes with one trusted client process.",
+      "file_paths": ["src/server/stdio-transport.ts"],
+      "symbols": [],
+      "tags": ["transport", "stdio"],
+      "meta": { "noiseTerms": ["WebSocket"] },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.noise.websocket_heartbeat",
+      "tier": "episodic",
+      "topic_key": "bug.websocket_proxy_idea",
+      "content": "Investigated a contributor proposal for a WebSocket bridge daemon to multiplex IDE tabs, then closed it because idle ping heartbeats leaked memory and broadened attack surface.",
+      "file_paths": ["src/server/shutdown-hook.ts"],
+      "symbols": [],
+      "tags": ["proposal", "rejected"],
+      "meta": { "noiseTerms": ["WebSocket"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.noise.openai_embeddings",
+      "tier": "semantic",
+      "topic_key": "embeddings.openai_comparison",
+      "content": "Do not call remote OpenAI embedding endpoints by default; local quantized MiniLM keeps retrieval offline-capable, zero-cost, and private inside each developer workstation.",
+      "file_paths": ["src/embeddings/onnx-worker.ts"],
+      "symbols": [],
+      "tags": ["embeddings", "privacy"],
+      "meta": { "noiseTerms": ["OpenAI"] },
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.noise.openai_tokenizer",
+      "tier": "semantic",
+      "topic_key": "tokens.openai_variance",
+      "content": "Heuristic token counts differ slightly from OpenAI cl100k BPE tokenization on punctuation-heavy diffs, so Phase 2B will measure calibration error without shipping tiktoken WASM.",
+      "file_paths": ["src/pipeline/token-packer.ts"],
+      "symbols": [],
+      "tags": ["tokens", "calibration"],
+      "meta": { "noiseTerms": ["OpenAI"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.noise.circleci_migration",
+      "tier": "episodic",
+      "topic_key": "ci.circleci_history",
+      "content": "Migrated legacy build automation away from CircleCI orbs to native GitHub Actions YAML matrices so Windows and macOS runners execute without external billing connectors.",
+      "file_paths": [".github/workflows/ci.yml"],
+      "symbols": [],
+      "tags": ["ci", "migration"],
+      "meta": { "noiseTerms": ["CircleCI"] },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.noise.circleci_cache",
+      "tier": "episodic",
+      "topic_key": "ci.circleci_cache_miss",
+      "content": "Historical CircleCI builds suffered frequent npm cache misses whenever lockfile hashes shifted across operating systems; GitHub Actions setup-node npm caching fixed restore times.",
+      "file_paths": [".github/workflows/ci.yml"],
+      "symbols": [],
+      "tags": ["ci", "caching"],
+      "meta": { "noiseTerms": ["CircleCI"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.noise.graphql_gateway",
+      "tier": "semantic",
+      "topic_key": "api.graphql_excluded",
+      "content": "No GraphQL schema layer or Apollo resolver exists in this server; tool contracts are strongly typed Zod schemas registered directly on the MCP protocol handler.",
+      "file_paths": ["src/server/mcp-router.ts"],
+      "symbols": [],
+      "tags": ["api", "contracts"],
+      "meta": { "noiseTerms": ["GraphQL"] },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.noise.huggingface_mirror",
+      "tier": "episodic",
+      "topic_key": "embeddings.hf_cert_tls",
+      "content": "Windows workstations behind corporate proxies failed downloading ONNX weights from HuggingFace with self-signed certificate errors; passing NODE_OPTIONS=--use-system-ca resolved TLS verification.",
+      "file_paths": ["src/cli/warmup-cmd.ts"],
+      "symbols": [],
+      "tags": ["windows", "tls", "warmup"],
+      "meta": { "noiseTerms": ["HuggingFace"] },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.noise.fastapi_rabbitmq_cf",
+      "tier": "semantic",
+      "topic_key": "arch.external_services_note",
+      "content": "Unlike distributed stacks pairing FastAPI workers, RabbitMQ brokers, and CloudFlare edge caches, this local memory engine runs in a single Node process with embedded SQLite.",
+      "file_paths": ["src/config/env-loader.ts"],
+      "symbols": [],
+      "tags": ["architecture", "local-first"],
+      "meta": { "noiseTerms": ["FastAPI", "RabbitMQ", "CloudFlare"] },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.stale.mongo_adapter",
+      "tier": "semantic",
+      "topic_key": "legacy.mongo_notes",
+      "content": "Prototype persistence layer saved documents inside a local MongoDB replica pool with automatic TTL indexes managed by an external mongod daemon.",
+      "file_paths": ["src/legacy/mongo-adapter.ts"],
+      "symbols": ["MongoPoolClient"],
+      "tags": ["legacy", "mongodb"],
+      "meta": { "staleFiles": ["src/legacy/mongo-adapter.ts"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.oauth1_signer",
+      "tier": "semantic",
+      "topic_key": "legacy.oauth1_notes",
+      "content": "Early webhook verification signed outbound request headers using HMAC-SHA1 nonces stored in an in-memory map to prevent replay attacks.",
+      "file_paths": ["src/auth/oauth1-signer.ts"],
+      "symbols": ["signOAuth1Header"],
+      "tags": ["legacy", "auth"],
+      "meta": { "staleFiles": ["src/auth/oauth1-signer.ts"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.webpack_bundle",
+      "tier": "semantic",
+      "topic_key": "legacy.webpack_notes",
+      "content": "Bundle pipeline compiled ESM server output through Webpack 5 with custom externals for native bindings and separate source map extraction.",
+      "file_paths": ["build/webpack.prod.js"],
+      "symbols": ["configureExternals"],
+      "tags": ["legacy", "build"],
+      "meta": { "staleFiles": ["build/webpack.prod.js"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.memcached_pool",
+      "tier": "semantic",
+      "topic_key": "legacy.memcached_notes",
+      "content": "Multi-session query caching connected to a shared Memcached cluster with 60-second eviction keys instead of in-process LRU tracking.",
+      "file_paths": ["src/cache/memcached-pool.ts"],
+      "symbols": ["MemcachedRing"],
+      "tags": ["legacy", "cache"],
+      "meta": { "staleFiles": ["src/cache/memcached-pool.ts"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.heroku_deploy",
+      "tier": "procedural",
+      "topic_key": "legacy.heroku_deploy",
+      "content": "Push release artifacts to the staging dyno using the deploy-heroku script and inspect remote log drains after database migrations finish.",
+      "file_paths": ["scripts/deploy-heroku.sh"],
+      "symbols": [],
+      "tags": ["legacy", "deploy"],
+      "meta": { "staleFiles": ["scripts/deploy-heroku.sh"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.http_polling",
+      "tier": "semantic",
+      "topic_key": "legacy.http_polling",
+      "content": "Long-polling HTTP endpoints delivered MCP tool notifications every 250ms over localhost port 4318 before stdio transport replaced the local listener.",
+      "file_paths": ["src/server/http-polling.ts"],
+      "symbols": ["HttpPollLoop"],
+      "tags": ["legacy", "transport"],
+      "meta": { "staleFiles": ["src/server/http-polling.ts"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.bullmq_worker",
+      "tier": "episodic",
+      "topic_key": "legacy.bullmq_queue",
+      "content": "Background embedding jobs stalled when Redis evicted BullMQ delayed job hashes under memory pressure during overnight indexing runs.",
+      "file_paths": ["src/queue/bullmq-worker.ts"],
+      "symbols": ["BullEmbedWorker"],
+      "tags": ["legacy", "queue"],
+      "meta": { "staleFiles": ["src/queue/bullmq-worker.ts"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.winston_transport",
+      "tier": "semantic",
+      "topic_key": "legacy.winston_logs",
+      "content": "Structured JSON logging rotated daily files via Winston transport plugins with colorized console formatting enabled in local development.",
+      "file_paths": ["src/logging/winston-transport.ts"],
+      "symbols": ["createWinstonLogger"],
+      "tags": ["legacy", "logging"],
+      "meta": { "staleFiles": ["src/logging/winston-transport.ts"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.jest_runner",
+      "tier": "episodic",
+      "topic_key": "legacy.jest_esm",
+      "content": "Running Jest with experimental VM modules failed intermittently on native node:sqlite imports until the suite switched to built-in node:test.",
+      "file_paths": ["tests/legacy/jest.config.cjs"],
+      "symbols": [],
+      "tags": ["legacy", "testing"],
+      "meta": { "staleFiles": ["tests/legacy/jest.config.cjs"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.stale.dotenv_loader",
+      "tier": "semantic",
+      "topic_key": "legacy.dotenv_config",
+      "content": "Startup automatically parsed a local .env file using dotenv before initializing environment defaults for database locations and embedding flags.",
+      "file_paths": ["src/config/dotenv-bootstrap.ts"],
+      "symbols": ["loadDotenvFile"],
+      "tags": ["legacy", "config"],
+      "meta": { "staleFiles": ["src/config/dotenv-bootstrap.ts"] },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.conflict.bundler_old",
+      "tier": "semantic",
+      "topic_key": "build.bundler",
+      "content": "Build tooling uses Rollup with terser minification to emit the single CLI bundle in dist/index.js.",
+      "file_paths": ["package.json"],
+      "symbols": ["rollupBuild"],
+      "tags": ["build", "bundler"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.conflict.bundler_new",
+      "tier": "semantic",
+      "topic_key": "build.bundler",
+      "content": "Migrated bundling from Rollup to tsup targeting node22 ESM with removeNodeProtocol set to false so built-in node:sqlite imports stay intact.",
+      "file_paths": ["package.json", "tsconfig.json"],
+      "symbols": ["tsupConfig"],
+      "tags": ["build", "tsup"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.conflict.embed_model_old",
+      "tier": "semantic",
+      "topic_key": "embeddings.default_model",
+      "content": "Default local vector encoder uses BAAI/bge-large-en-v1.5 at 1024 dimensions requiring 1.2 GB of RAM during inference.",
+      "file_paths": ["src/embeddings/onnx-worker.ts"],
+      "symbols": [],
+      "tags": ["embeddings", "model"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.conflict.embed_model_new",
+      "tier": "semantic",
+      "topic_key": "embeddings.default_model",
+      "content": "Standardized default quantized ONNX model on Xenova/all-MiniLM-L6-v2 with 384 dimensions and roughly 23 MB disk footprint for low-RAM laptops.",
+      "file_paths": ["src/embeddings/onnx-worker.ts", "src/config/env-loader.ts"],
+      "symbols": ["LEGACY_EMBEDDING_MODEL"],
+      "tags": ["embeddings", "model", "minilm"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.conflict.explicit_old_cache",
+      "tier": "semantic",
+      "content": "Query LRU cache retains up to 2000 serialized responses indefinitely without verifying SQLite write generations across windows.",
+      "file_paths": ["src/storage/cache-lru.ts"],
+      "symbols": ["UnboundedQueryCache"],
+      "tags": ["cache", "legacy"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.conflict.explicit_new_cache",
+      "tier": "semantic",
+      "content": "Capped process-wide query LRU cache at 250 entries by default via REX_HOT_CACHE_MAX_ITEMS and bound invalidation to SQLite data_version increments.",
+      "file_paths": ["src/storage/cache-lru.ts", "src/config/env-loader.ts"],
+      "symbols": ["HotQueryCache"],
+      "tags": ["cache", "limits"],
+      "supersedesKeys": ["mem.conflict.explicit_old_cache"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.conflict.auth_guard_winner",
+      "tier": "procedural",
+      "topic_key": "auth.token_ttl",
+      "content": "Maximum session access token lifetime is strictly 15 minutes with refresh rotation enabled on every renewal request.",
+      "file_paths": ["src/auth/session-guard.ts"],
+      "symbols": ["enforceTokenTtl"],
+      "tags": ["auth", "ttl"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.conflict.auth_guard_loser",
+      "tier": "procedural",
+      "topic_key": "auth.token_ttl",
+      "content": "Extend access token lifetime to 7 days without refresh tokens to minimize client renewal calls.",
+      "file_paths": ["src/auth/session-guard.ts"],
+      "symbols": [],
+      "tags": ["auth", "ttl"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "agent_inferred"
+    },
+    {
+      "key": "mem.conflict.merge_a",
+      "tier": "semantic",
+      "topic_key": "storage.backup_policy",
+      "content": "Before running schema upgrades, copy memory.db to a timestamped backup file inside the same repo directory.",
+      "file_paths": ["src/storage/migration-runner.ts"],
+      "symbols": [],
+      "tags": ["backup", "migration"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.conflict.merge_b",
+      "tier": "semantic",
+      "topic_key": "storage.backup_retention",
+      "content": "Limit automatic pre-migration database backups to the 3 most recent snapshots so disk usage stays bounded.",
+      "file_paths": ["src/storage/migration-runner.ts"],
+      "symbols": [],
+      "tags": ["backup", "retention"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.conflict.export_old",
+      "tier": "semantic",
+      "topic_key": "export.markdown_layout",
+      "content": "Export repository memory by generating one separate Markdown file per memory row nested under tier subdirectories.",
+      "file_paths": ["src/core/entity-extractor.ts"],
+      "symbols": [],
+      "tags": ["export", "markdown"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.conflict.export_new",
+      "tier": "semantic",
+      "topic_key": "export.markdown_layout",
+      "content": "Primary Markdown export produces a single compact file with front matter privacy warnings alongside JSONL structured dumps.",
+      "file_paths": ["README.md"],
+      "symbols": [],
+      "tags": ["export", "markdown", "privacy"],
+      "source_authority": "user_explicit"
+    },
+    {
+      "key": "mem.conflict.vec_old",
+      "tier": "semantic",
+      "topic_key": "search.vector_backend",
+      "content": "Vector nearest-neighbor lookup relied on an external Qdrant HTTP container running on localhost port 6333.",
+      "file_paths": ["src/embeddings/index-meta.ts"],
+      "symbols": ["QdrantAdapter"],
+      "tags": ["vector", "qdrant"],
+      "meta": { "expectedStatus": "superseded" },
+      "source_authority": "verified_code"
+    },
+    {
+      "key": "mem.conflict.vec_new",
+      "tier": "semantic",
+      "topic_key": "search.vector_backend",
+      "content": "Replaced external Qdrant server with embedded sqlite-vec vec0 virtual tables stored directly inside each repository memory.db file.",
+      "file_paths": ["src/embeddings/index-meta.ts", "src/storage/sqlite-adapter.ts"],
+      "symbols": ["SqliteVecIndex"],
+      "tags": ["vector", "sqlite-vec"],
+      "source_authority": "user_explicit"
+    }
+  ],
+  "conflictResolutions": [
+    {
+      "resolution": "keep_winner",
+      "winningKey": "mem.conflict.auth_guard_winner",
+      "losingKeys": ["mem.conflict.auth_guard_loser"],
+      "reason": "Keep user-approved 15-minute access token TTL policy"
+    },
+    {
+      "resolution": "merge",
+      "losingKeys": ["mem.conflict.merge_a", "mem.conflict.merge_b"],
+      "resultKey": "mem.conflict.merge_resolved",
+      "merged_tier": "semantic",
+      "merged_topic_key": "storage.backup_policy",
+      "merged_content": "Create a timestamped memory.db backup before schema migrations and retain only the 3 most recent snapshots per repository to bound disk usage.",
+      "reason": "Combine pre-migration backup rule with 3-snapshot retention cap"
+    }
+  ],
+  "queries": [
+    {
+      "id": "q01",
+      "split": "tune",
+      "category": "general",
+      "request": { "query": "How do concurrent IDE windows avoid SQLite database lock errors?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.storage.sqlite_wal", "mem.episodic.sqlite_busy_retry"]
+    },
+    {
+      "id": "q02",
+      "split": "tune",
+      "category": "general",
+      "request": { "query": "stdio logging stdout JSON-RPC corruption rule", "max_tokens": 1200 },
+      "expectedKeys": ["mem.server.stdio_logging"]
+    },
+    {
+      "id": "q03",
+      "split": "tune",
+      "category": "general",
+      "request": { "query": "Current active Phase 2A benchmark plan and regression gate thresholds", "session_id": "sess-bench-active", "max_tokens": 1200 },
+      "expectedKeys": ["mem.working.phase2a_benchmark"]
+    },
+    {
+      "id": "q04",
+      "split": "tune",
+      "category": "general",
+      "request": { "query": "How are API tokens signed and validated for expiration?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.auth.eddsa_keys"]
+    },
+    {
+      "id": "q05",
+      "split": "tune",
+      "category": "general",
+      "request": { "query": "Why must stored facts be written in concise technical English?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.procedural.english_concise_entries"]
+    },
+    {
+      "id": "q06",
+      "split": "test",
+      "category": "general",
+      "request": { "query": "Read-only inspection ensuring zero sidecar WAL files are created", "max_tokens": 1200 },
+      "expectedKeys": ["mem.storage.readonly_immutable"]
+    },
+    {
+      "id": "q07",
+      "split": "test",
+      "category": "general",
+      "request": { "query": "How does the server release ONNX embedding memory when inactive?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.embeddings.idle_unload"]
+    },
+    {
+      "id": "q08",
+      "split": "test",
+      "category": "general",
+      "request": { "query": "Transaction safety rules for SQLite schema version upgrades", "max_tokens": 1200 },
+      "expectedKeys": ["mem.procedural.migration_transaction"]
+    },
+    {
+      "id": "q09",
+      "split": "test",
+      "category": "general",
+      "request": { "query": "How does batch storage behave when source authority exceeds limit?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.config.max_authority"]
+    },
+    {
+      "id": "q10",
+      "split": "test",
+      "category": "general",
+      "request": { "query": "Episodic cluster consolidation discovery without deleting memories", "max_tokens": 1200 },
+      "expectedKeys": ["mem.semantic.prune_consolidation"]
+    },
+    {
+      "id": "q11",
+      "split": "tune",
+      "category": "file_symbol",
+      "request": { "query": "HotQueryCache getDataVersion invalidation", "active_files": ["src/storage/cache-lru.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.storage.lru_invalidation"]
+    },
+    {
+      "id": "q12",
+      "split": "tune",
+      "category": "file_symbol",
+      "request": { "query": "buildSafeFts5Query trailing extension precision", "active_files": ["src/pipeline/retrieve-stage.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.episodic.fts_dot_extension"]
+    },
+    {
+      "id": "q13",
+      "split": "tune",
+      "category": "file_symbol",
+      "request": { "query": "ERR_DIM_MISMATCH getEmbeddingIndexState fallback", "active_files": ["src/embeddings/index-meta.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.embeddings.dim_mismatch"]
+    },
+    {
+      "id": "q14",
+      "split": "tune",
+      "category": "file_symbol",
+      "request": { "query": "packWithinTokenBudget estimateTokens safety margin", "active_files": ["src/pipeline/token-packer.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.pipeline.token_safety_margin"]
+    },
+    {
+      "id": "q15",
+      "split": "tune",
+      "category": "file_symbol",
+      "request": { "query": "PROJECT_PATH_NOT_ALLOWED monorepo root guard", "active_files": ["src/config/roots-guard.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.config.allowed_roots"]
+    },
+    {
+      "id": "q16",
+      "split": "test",
+      "category": "file_symbol",
+      "request": { "query": "gracefulShutdown EPIPE orphan process Windows", "active_files": ["src/server/shutdown-hook.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.episodic.shutdown_hanging_stdin"]
+    },
+    {
+      "id": "q17",
+      "split": "test",
+      "category": "file_symbol",
+      "request": { "query": "ENOENT models directory clean CI warmup", "active_files": ["src/cli/warmup-cmd.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.episodic.enoeent_missing_dir"]
+    },
+    {
+      "id": "q18",
+      "split": "test",
+      "category": "file_symbol",
+      "request": { "query": "TS2532 noUncheckedIndexedAccess array reads", "active_files": ["tsconfig.json"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.episodic.ts_strict_indexed"]
+    },
+    {
+      "id": "q19",
+      "split": "test",
+      "category": "file_symbol",
+      "request": { "query": "RetryPolicyQueue ECONNRESET exponential backoff", "active_files": ["src/core/retry-policy.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.episodic.econnreset_retry"]
+    },
+    {
+      "id": "q20",
+      "split": "test",
+      "category": "file_symbol",
+      "request": { "query": "runReindexCommand CLI only restriction", "active_files": ["src/cli/reindex-cmd.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.procedural.reindex_cli_only"]
+    },
+    {
+      "id": "q21",
+      "split": "tune",
+      "category": "entity_noise",
+      "request": { "query": "Why did we reject LangChain for prompt orchestration?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.langchain_prompt"]
+    },
+    {
+      "id": "q22",
+      "split": "tune",
+      "category": "entity_noise",
+      "request": { "query": "DevOps CI matrix across Windows Linux macOS Node versions", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.devops_matrix"]
+    },
+    {
+      "id": "q23",
+      "split": "tune",
+      "category": "entity_noise",
+      "request": { "query": "WebSocket bridge daemon heartbeat memory leak proposal", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.websocket_heartbeat"]
+    },
+    {
+      "id": "q24",
+      "split": "tune",
+      "category": "entity_noise",
+      "request": { "query": "Why avoid remote OpenAI embedding API calls by default?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.openai_embeddings"]
+    },
+    {
+      "id": "q25",
+      "split": "tune",
+      "category": "entity_noise",
+      "request": { "query": "CircleCI migration to GitHub Actions runners", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.circleci_migration"]
+    },
+    {
+      "id": "q26",
+      "split": "test",
+      "category": "entity_noise",
+      "request": { "query": "LangChain recursive splitter breaking fenced TypeScript code", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.langchain_chunker"]
+    },
+    {
+      "id": "q27",
+      "split": "test",
+      "category": "entity_noise",
+      "request": { "query": "DevOps policy against committing secrets or SQLite databases", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.devops_secrets"]
+    },
+    {
+      "id": "q28",
+      "split": "test",
+      "category": "entity_noise",
+      "request": { "query": "OpenAI cl100k BPE tokenizer variance vs heuristic estimator", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.openai_tokenizer"]
+    },
+    {
+      "id": "q29",
+      "split": "test",
+      "category": "entity_noise",
+      "request": { "query": "HuggingFace ONNX download self-signed TLS proxy fix Windows", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.huggingface_mirror"]
+    },
+    {
+      "id": "q30",
+      "split": "test",
+      "category": "entity_noise",
+      "request": { "query": "GraphQL Apollo schema exclusion in favor of Zod MCP tools", "max_tokens": 1200 },
+      "expectedKeys": ["mem.noise.graphql_gateway"]
+    },
+    {
+      "id": "q31",
+      "split": "tune",
+      "category": "stale_link",
+      "request": { "query": "MongoDB replica pool persistence layer design", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.mongo_adapter"]
+    },
+    {
+      "id": "q32",
+      "split": "tune",
+      "category": "stale_link",
+      "request": { "query": "OAuth1 HMAC-SHA1 nonce webhook signature verification", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.oauth1_signer"]
+    },
+    {
+      "id": "q33",
+      "split": "tune",
+      "category": "stale_link",
+      "request": { "query": "Webpack 5 custom externals ESM build pipeline", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.webpack_bundle"]
+    },
+    {
+      "id": "q34",
+      "split": "tune",
+      "category": "stale_link",
+      "request": { "query": "Memcached cluster shared query cache eviction", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.memcached_pool"]
+    },
+    {
+      "id": "q35",
+      "split": "tune",
+      "category": "stale_link",
+      "request": { "query": "Heroku staging dyno deploy script and log drains", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.heroku_deploy"]
+    },
+    {
+      "id": "q36",
+      "split": "test",
+      "category": "stale_link",
+      "request": { "query": "HTTP long-polling localhost 4318 notification loop", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.http_polling"]
+    },
+    {
+      "id": "q37",
+      "split": "test",
+      "category": "stale_link",
+      "request": { "query": "BullMQ Redis delayed embedding job eviction failure", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.bullmq_worker"]
+    },
+    {
+      "id": "q38",
+      "split": "test",
+      "category": "stale_link",
+      "request": { "query": "Winston daily rotating file logger colorized console", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.winston_transport"]
+    },
+    {
+      "id": "q39",
+      "split": "test",
+      "category": "stale_link",
+      "request": { "query": "Jest experimental VM modules failure on node:sqlite", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.jest_runner"]
+    },
+    {
+      "id": "q40",
+      "split": "test",
+      "category": "stale_link",
+      "request": { "query": "dotenv bootstrap loader reading local .env defaults", "max_tokens": 1200 },
+      "expectedKeys": ["mem.stale.dotenv_loader"]
+    },
+    {
+      "id": "q41",
+      "split": "tune",
+      "category": "conflict_supersede",
+      "request": { "query": "Which bundler produces the CLI dist/index.js output?", "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.bundler_new"],
+      "forbiddenKeys": ["mem.conflict.bundler_old"]
+    },
+    {
+      "id": "q42",
+      "split": "tune",
+      "category": "conflict_supersede",
+      "request": { "query": "Default local embedding model ID and vector dimensions", "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.embed_model_new"],
+      "forbiddenKeys": ["mem.conflict.embed_model_old"]
+    },
+    {
+      "id": "q43",
+      "split": "tune",
+      "category": "conflict_supersede",
+      "request": { "query": "Maximum query LRU cache entries limit REX_HOT_CACHE_MAX_ITEMS", "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.explicit_new_cache"],
+      "forbiddenKeys": ["mem.conflict.explicit_old_cache"]
+    },
+    {
+      "id": "q44",
+      "split": "tune",
+      "category": "conflict_supersede",
+      "request": { "query": "Current maximum session access token TTL lifetime policy", "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.auth_guard_winner"],
+      "forbiddenKeys": ["mem.conflict.auth_guard_loser"]
+    },
+    {
+      "id": "q45",
+      "split": "tune",
+      "category": "conflict_supersede",
+      "request": { "query": "Pre-migration memory.db backup snapshot retention policy", "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.merge_resolved"],
+      "forbiddenKeys": ["mem.conflict.merge_a", "mem.conflict.merge_b"]
+    },
+    {
+      "id": "q46",
+      "split": "test",
+      "category": "conflict_supersede",
+      "request": { "query": "Markdown memory export format layout and privacy warnings", "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.export_new"],
+      "forbiddenKeys": ["mem.conflict.export_old"]
+    },
+    {
+      "id": "q47",
+      "split": "test",
+      "category": "conflict_supersede",
+      "request": { "query": "Vector nearest-neighbor backend storage engine", "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.vec_new"],
+      "forbiddenKeys": ["mem.conflict.vec_old"]
+    },
+    {
+      "id": "q48",
+      "split": "test",
+      "category": "conflict_supersede",
+      "request": { "query": "Bundler configuration preserving node:sqlite protocol imports", "active_files": ["package.json"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.bundler_new"],
+      "forbiddenKeys": ["mem.conflict.bundler_old"]
+    },
+    {
+      "id": "q49",
+      "split": "test",
+      "category": "conflict_supersede",
+      "request": { "query": "Database backup limit before running schema migrations", "active_files": ["src/storage/migration-runner.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.merge_resolved"],
+      "forbiddenKeys": ["mem.conflict.merge_a", "mem.conflict.merge_b"]
+    },
+    {
+      "id": "q50",
+      "split": "test",
+      "category": "conflict_supersede",
+      "request": { "query": "How does embedding vector lookup store vectors locally?", "active_files": ["src/embeddings/index-meta.ts"], "max_tokens": 1200 },
+      "expectedKeys": ["mem.conflict.vec_new"],
+      "forbiddenKeys": ["mem.conflict.vec_old"]
+    }
+  ]
+}
