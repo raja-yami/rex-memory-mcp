@@ -1,0 +1,513 @@
+{
+  "schemaVersion": 1,
+  "corpusVersion": 1,
+  "modes": {
+    "bm25-only": {
+      "mode": "bm25-only",
+      "status": "verified",
+      "retrievalMode": "lexical-bm25-graph",
+      "modelId": null,
+      "dimensions": null,
+      "corpusVersion": 1,
+      "recordedAt": "2026-12-31T13:11:03.510Z",
+      "corpusStats": {
+        "totalMemories": 65,
+        "activeMemories": 57,
+        "supersededMemories": 8,
+        "activeSymbolEntityLinks": 59,
+        "totalSymbolEntityLinks": 62,
+        "distinctSymbolEntities": 58,
+        "knownNoiseSymbolLinks": 8,
+        "autoExtractedSymbolsTotal": 11,
+        "symbolEntitiesPerMemory": 1.0351,
+        "symbolEntitiesPerStoredMemory": 0.9538,
+        "autoExtractedSymbolsPerMemory": 0.193,
+        "knownNoiseSymbolsPerMemory": 0.1404
+      },
+      "splits": {
+        "overall": {
+          "queryCount": 50,
+          "recallAt1": 0.93,
+          "recallAt3": 0.99,
+          "recallAt5": 0.99,
+          "recallAt5Sum": 49.5,
+          "mrr": 0.966667,
+          "mrrSum": 48.333333,
+          "avgTokensUsed": 1162.84,
+          "p95TokensUsed": 1199,
+          "forbiddenHitsAt5": 0
+        },
+        "tune": {
+          "queryCount": 25,
+          "recallAt1": 0.94,
+          "recallAt3": 0.98,
+          "recallAt5": 0.98,
+          "recallAt5Sum": 24.5,
+          "mrr": 0.98,
+          "mrrSum": 24.5,
+          "avgTokensUsed": 1164.96,
+          "p95TokensUsed": 1198,
+          "forbiddenHitsAt5": 0
+        },
+        "test": {
+          "queryCount": 25,
+          "recallAt1": 0.92,
+          "recallAt3": 1,
+          "recallAt5": 1,
+          "recallAt5Sum": 25,
+          "mrr": 0.953333,
+          "mrrSum": 23.833333,
+          "avgTokensUsed": 1160.72,
+          "p95TokensUsed": 1200,
+          "forbiddenHitsAt5": 0
+        }
+      },
+      "byCategory": {
+        "general": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 0.95,
+            "recallAt3": 0.95,
+            "recallAt5": 0.95,
+            "recallAt5Sum": 9.5,
+            "mrr": 1,
+            "mrrSum": 10,
+            "avgTokensUsed": 1182.8,
+            "p95TokensUsed": 1200,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 0.9,
+            "recallAt3": 0.9,
+            "recallAt5": 0.9,
+            "recallAt5Sum": 4.5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1176.6,
+            "p95TokensUsed": 1198,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1189,
+            "p95TokensUsed": 1200,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "file_symbol": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 1,
+            "mrrSum": 10,
+            "avgTokensUsed": 1145.8,
+            "p95TokensUsed": 1195,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1149.4,
+            "p95TokensUsed": 1195,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1142.2,
+            "p95TokensUsed": 1189,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "entity_noise": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 0.9,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 0.95,
+            "mrrSum": 9.5,
+            "avgTokensUsed": 1161,
+            "p95TokensUsed": 1197,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 0.8,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 0.9,
+            "mrrSum": 4.5,
+            "avgTokensUsed": 1167,
+            "p95TokensUsed": 1189,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1155,
+            "p95TokensUsed": 1197,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "stale_link": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 0.8,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 0.883333,
+            "mrrSum": 8.833333,
+            "avgTokensUsed": 1154.3,
+            "p95TokensUsed": 1198,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1146.8,
+            "p95TokensUsed": 1198,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 0.6,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 0.766667,
+            "mrrSum": 3.833333,
+            "avgTokensUsed": 1161.8,
+            "p95TokensUsed": 1185,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "conflict_supersede": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 1,
+            "mrrSum": 10,
+            "avgTokensUsed": 1170.3,
+            "p95TokensUsed": 1200,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1185,
+            "p95TokensUsed": 1196,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1155.6,
+            "p95TokensUsed": 1200,
+            "forbiddenHitsAt5": 0
+          }
+        }
+      }
+    },
+    "hybrid": {
+      "mode": "hybrid",
+      "status": "verified",
+      "retrievalMode": "hybrid-onnx-bm25",
+      "modelId": "Xenova/all-MiniLM-L6-v2",
+      "dimensions": 384,
+      "corpusVersion": 1,
+      "recordedAt": "2026-12-31T13:11:08.004Z",
+      "corpusStats": {
+        "totalMemories": 65,
+        "activeMemories": 57,
+        "supersededMemories": 8,
+        "activeSymbolEntityLinks": 59,
+        "totalSymbolEntityLinks": 62,
+        "distinctSymbolEntities": 58,
+        "knownNoiseSymbolLinks": 8,
+        "autoExtractedSymbolsTotal": 11,
+        "symbolEntitiesPerMemory": 1.0351,
+        "symbolEntitiesPerStoredMemory": 0.9538,
+        "autoExtractedSymbolsPerMemory": 0.193,
+        "knownNoiseSymbolsPerMemory": 0.1404
+      },
+      "splits": {
+        "overall": {
+          "queryCount": 50,
+          "recallAt1": 0.97,
+          "recallAt3": 0.98,
+          "recallAt5": 1,
+          "recallAt5Sum": 50,
+          "mrr": 0.985,
+          "mrrSum": 49.25,
+          "avgTokensUsed": 1163.8,
+          "p95TokensUsed": 1198,
+          "forbiddenHitsAt5": 0
+        },
+        "tune": {
+          "queryCount": 25,
+          "recallAt1": 0.94,
+          "recallAt3": 0.96,
+          "recallAt5": 1,
+          "recallAt5Sum": 25,
+          "mrr": 0.97,
+          "mrrSum": 24.25,
+          "avgTokensUsed": 1162.04,
+          "p95TokensUsed": 1198,
+          "forbiddenHitsAt5": 0
+        },
+        "test": {
+          "queryCount": 25,
+          "recallAt1": 1,
+          "recallAt3": 1,
+          "recallAt5": 1,
+          "recallAt5Sum": 25,
+          "mrr": 1,
+          "mrrSum": 25,
+          "avgTokensUsed": 1165.56,
+          "p95TokensUsed": 1194,
+          "forbiddenHitsAt5": 0
+        }
+      },
+      "byCategory": {
+        "general": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 0.95,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 1,
+            "mrrSum": 10,
+            "avgTokensUsed": 1181.4,
+            "p95TokensUsed": 1198,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 0.9,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1177.4,
+            "p95TokensUsed": 1198,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1185.4,
+            "p95TokensUsed": 1198,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "file_symbol": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 1,
+            "mrrSum": 10,
+            "avgTokensUsed": 1142.9,
+            "p95TokensUsed": 1193,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1135.8,
+            "p95TokensUsed": 1193,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1150,
+            "p95TokensUsed": 1192,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "entity_noise": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 1,
+            "mrrSum": 10,
+            "avgTokensUsed": 1159.5,
+            "p95TokensUsed": 1191,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1160.6,
+            "p95TokensUsed": 1189,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1158.4,
+            "p95TokensUsed": 1191,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "stale_link": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 1,
+            "mrrSum": 10,
+            "avgTokensUsed": 1163.2,
+            "p95TokensUsed": 1196,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1155.8,
+            "p95TokensUsed": 1196,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1170.6,
+            "p95TokensUsed": 1185,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "conflict_supersede": {
+          "overall": {
+            "queryCount": 10,
+            "recallAt1": 0.9,
+            "recallAt3": 0.9,
+            "recallAt5": 1,
+            "recallAt5Sum": 10,
+            "mrr": 0.925,
+            "mrrSum": 9.25,
+            "avgTokensUsed": 1172,
+            "p95TokensUsed": 1200,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 5,
+            "recallAt1": 0.8,
+            "recallAt3": 0.8,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 0.85,
+            "mrrSum": 4.25,
+            "avgTokensUsed": 1180.6,
+            "p95TokensUsed": 1200,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 5,
+            "recallAt1": 1,
+            "recallAt3": 1,
+            "recallAt5": 1,
+            "recallAt5Sum": 5,
+            "mrr": 1,
+            "mrrSum": 5,
+            "avgTokensUsed": 1163.4,
+            "p95TokensUsed": 1193,
+            "forbiddenHitsAt5": 0
+          }
+        }
+      }
+    }
+  },
+  "updatedAt": "2026-12-31T13:11:08.093Z"
+}
