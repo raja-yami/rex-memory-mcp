@@ -34,8 +34,15 @@ jobs:
         env:
           REX_EMBEDDING_MODE: onnx
         run: |
-          export REX_MEMORY_DIR="$(mktemp -d)"
+          REX_WARMUP_DIR="$(node -e 'const fs=require("node:fs"),os=require("node:os"),path=require("node:path");console.log(fs.mkdtempSync(path.join(os.tmpdir(),"rex-warmup-")))')"
+          echo "REX_WARMUP_DIR=$REX_WARMUP_DIR" >> "$GITHUB_ENV"
+          export REX_MEMORY_DIR="$REX_WARMUP_DIR"
           npm run warmup 2>&1 | tee warmup.log
           grep -q "Warmup complete" warmup.log
           grep -q "dimensions=384" warmup.log
           grep -q "mode=onnx" warmup.log
+      - name: Run hybrid ONNX retrieval benchmark regression gate
+        env:
+          REX_EMBEDDING_MODE: onnx
+        run: |
+          npm run bench -- --mode hybrid --models-cache "$REX_WARMUP_DIR/models" --check
