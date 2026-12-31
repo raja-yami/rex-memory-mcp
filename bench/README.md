@@ -74,6 +74,19 @@ A `--check` run fails (exit code `1`) when **`recall@5`** or **`MRR`** on the fu
 - The `tune` and `test` splits share the same underlying memory corpus, so tuning adjustments made for `tune` can still influence `test` results through overlapping memories.
 - `corpusVersion: 3` adds `avgMs`/`p95Ms` latency tracking, expands `two_hop` to 12 queries (6 `tune` / 6 `test`), and adds 4 `case_collision` pairs (2 `tune` / 2 `test`). Note that `hard:test` (`N = 14`) remains informative rather than independently gated.
 
+## Token Estimator Calibration (Task 2.6)
+
+Measured offline against the locally cached `Xenova/all-MiniLM-L6-v2` WordPiece tokenizer (`AutoTokenizer` from `@huggingface/transformers`). An LLM BPE tokenizer (`tiktoken` `cl100k_base` / `o200k_base`) is **not** installed locally due to the zero-WASM dependency policy, so these figures compare the zero-dependency heuristic (`estimateTokens`) to WordPiece plus character/word ratios only:
+
+| Sample Group | N | Avg `symbolRatio` | Avg chars/estTok | Avg estTok/word | Avg `est/MiniLM` | Min–Max `est/MiniLM` | Under MiniLM |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `memory_prose` (`corpus v3`) | 110 | 0.022 | 3.62 | 2.08 | 1.264 | 0.871–1.684 | 7 / 110 |
+| `file_paths_lists` | 2 | 0.151 | 3.23 | 7.99 | 0.731 | 0.726–0.735 | 2 / 2 |
+| `source_code_ts` | 3 | 0.212 | 3.11 | 3.20 | 0.925 | 0.692–1.067 | 1 / 3 |
+| `json_retrieve_envelopes` | 2 | 0.199 | 2.85 | 8.20 | 0.860 | 0.860–0.860 | 2 / 2 |
+
+All 110 `corpusVersion: 3` memory contents are well inside MiniLM's 256-token window (`maxMiniLmTokens = 52`). `estimateTokens` is conservative on English prose (`1.264×` WordPiece) and lower than WordPiece on delimiter-heavy JSON/path lists (`0.731×`–`0.860×`), because WordPiece splits every `/`, `.`, `_`, `:`, and quote. The heuristic formula is kept unchanged pending any real BPE calibration requirement.
+
 ## Adding New Cases
 
 1. Add any live file path to `workspaceFiles` (omit deleted paths for stale-link cases).

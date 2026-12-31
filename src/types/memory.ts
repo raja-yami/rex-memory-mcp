@@ -158,6 +158,8 @@ export interface RetrievalResult {
   tokensUsed: number;
   maxTokens: number;
   omittedCount: number;
+  /** Only present when `omittedCount > 0` and the field fits within `maxTokens`. */
+  tokensIfAll?: number;
   retrievalMode: "hybrid-onnx-bm25" | "lexical-bm25-graph";
   /** Only present when the vector index does not match the configuration. */
   notice?: string;

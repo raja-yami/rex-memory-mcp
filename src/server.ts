@@ -94,7 +94,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Retrieve Relevant Project Memories",
       description:
-        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English. If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
+        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English. When candidates are omitted (`omittedCount > 0`), the response includes optional `tokensIfAll` estimating the budget needed for all candidates (absent when `omittedCount === 0`). If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
       inputSchema: MemoryRetrieveToolSchema,
       annotations: {
         readOnlyHint: false,

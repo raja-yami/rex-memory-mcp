@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Optional `tokensIfAll` field on `memory_retrieve` responses when `omittedCount > 0`, reporting the estimated `max_tokens` budget needed to return all candidate memories untrimmed. Reserved inside the `max_tokens` envelope following ADR 0001 and absent when `omittedCount === 0` so untruncated responses stay byte-for-byte unchanged.
+
 ### Changed
 
 - Rebalanced Stage 2 retrieval weights in `src/pipeline/stage6-retrieve.ts` after a 40-config grid search on `bench/` (`corpusVersion: 3`, selected strictly on `tune` and validated on held-out `test`): RRF relevance weight `0.62 -> 0.85`, validity/authority weight `0.23 -> 0.12`, static `procedural`/`semantic` tier boosts `0.12/0.08/0.08 -> 0.02/0.02/0.02`, and topic-diversity penalty `0.15 -> 0.05`. Improves `bm25-only` `test` `R@5` `0.8718 -> 0.8974` and `MRR` `0.7885 -> 0.8483` (`hard:test` `R@5` `0.6429 -> 0.7143`), and improves `hybrid` `test` `MRR` `0.8590 -> 0.8718` with zero regressions and `forbiddenHitsAt5 = 0`.
