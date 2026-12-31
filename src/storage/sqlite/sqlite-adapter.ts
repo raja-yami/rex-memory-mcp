@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import * as sqliteVec from "sqlite-vec";
 import { logger } from "../../core/logger.js";
+import { deriveFallbackEntityLinks } from "../../core/memory-import.js";
 import { normalizeRelativeFilePath } from "../../core/repo-resolver.js";
 import { estimateTokens } from "../../core/token-budget.js";
 import { memoryContentHash } from "../../core/content-hash.js";
@@ -19,10 +20,12 @@ import type {
   ExportedEntityRecord,
   ExportedMemoryEdgeRecord,
   ExportedMemoryEntityRecord,
+  ImportMode,
   MemoryEdgeType,
   MemoryRecord,
   MemoryStatus,
   MemoryTier,
+  ParsedImportBundle,
   RepositoryExportSnapshot,
   ResolvedRepoIdentity,
   SourceAuthority,
@@ -1133,6 +1136,199 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       edges,
       audits,
     };
+  }
+
+  public importSnapshot(
+    bundle: ParsedImportBundle,
+    options: { mode: ImportMode }
+  ): { imported: number; skipped: number } {
+    let imported = 0;
+    let skipped = 0;
+
+    this.runInTransaction(() => {
+      if (options.mode === "replace") {
+        if (this.sqliteVecEnabled) {
+          const existingIds = this.db
+            .prepare("SELECT id FROM memories WHERE repo_id = ?")
+            .all(this.repoId);
+          const delVec = this.db.prepare("DELETE FROM memories_vec WHERE memory_id = ?");
+          for (const row of existingIds) {
+            delVec.run(String(row.id));
+          }
+        }
+        this.db
+          .prepare(
+            "DELETE FROM memories_fts WHERE memory_id IN (SELECT id FROM memories WHERE repo_id = ?)"
+          )
+          .run(this.repoId);
+        this.db
+          .prepare(
+            `DELETE FROM memory_edges
+             WHERE source_id IN (SELECT id FROM memories WHERE repo_id = ?)
+                OR target_id IN (SELECT id FROM memories WHERE repo_id = ?)`
+          )
+          .run(this.repoId, this.repoId);
+        this.db
+          .prepare(
+            "DELETE FROM memory_entities WHERE memory_id IN (SELECT id FROM memories WHERE repo_id = ?)"
+          )
+          .run(this.repoId);
+        this.db.prepare("DELETE FROM entities WHERE repo_id = ?").run(this.repoId);
+        this.db
+          .prepare(
+            "DELETE FROM memory_audit_log WHERE memory_id IN (SELECT id FROM memories WHERE repo_id = ?)"
+          )
+          .run(this.repoId);
+        this.db.prepare("DELETE FROM memories WHERE repo_id = ?").run(this.repoId);
+      }
+
+      const activeHashWinner = new Map<string, string>();
+      const existingActiveRows = this.db
+        .prepare("SELECT id, content_hash FROM memories WHERE repo_id = ? AND status = 'active'")
+        .all(this.repoId);
+      for (const r of existingActiveRows) {
+        activeHashWinner.set(String(r.content_hash), String(r.id));
+      }
+
+      const existingIdStmt = this.db.prepare(
+        "SELECT id FROM memories WHERE repo_id = ? AND id = ?"
+      );
+      const insertMemStmt = this.db.prepare(
+        `INSERT INTO memories (
+          id, repo_id, session_id, tier, status, topic_key, content, content_hash,
+          token_count, source_authority, validity_score, conflict_flagged, superseded_by,
+          file_paths_json, symbols_json, tags_json, embedding_status, embedding_blob,
+          access_count, created_at, updated_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+      );
+      const insertFtsStmt = this.db.prepare(
+        `INSERT INTO memories_fts (
+          memory_id, topic_key, symbols_text, file_paths_text, tags_text, content
+        ) VALUES (?, ?, ?, ?, ?, ?)`
+      );
+
+      const idRemap = new Map<string, string>();
+      const newlyInsertedIds = new Set<string>();
+
+      for (const mem of bundle.memories) {
+        const byId = existingIdStmt.get(this.repoId, mem.id);
+        if (byId) {
+          skipped++;
+          idRemap.set(mem.id, mem.id);
+          continue;
+        }
+
+        if (mem.status === "active") {
+          const dupActiveId = activeHashWinner.get(mem.contentHash);
+          if (dupActiveId) {
+            skipped++;
+            idRemap.set(mem.id, dupActiveId);
+            continue;
+          }
+        }
+
+        const embStatus: EmbeddingStatus =
+          mem.embeddingStatus === "skipped" ? "skipped" : "pending";
+
+        insertMemStmt.run(
+          mem.id,
+          this.repoId,
+          mem.sessionId,
+          mem.tier,
+          mem.status,
+          mem.topicKey,
+          mem.content,
+          mem.contentHash,
+          mem.tokenCount,
+          mem.sourceAuthority,
+          mem.validityScore,
+          mem.conflictFlagged ? 1 : 0,
+          mem.supersededBy,
+          JSON.stringify(mem.filePaths),
+          JSON.stringify(mem.symbols),
+          JSON.stringify(mem.tags),
+          embStatus,
+          mem.accessCount,
+          mem.createdAt,
+          mem.updatedAt,
+          mem.expiresAt
+        );
+
+        insertFtsStmt.run(
+          mem.id,
+          mem.topicKey ?? "",
+          mem.symbols.join(" "),
+          mem.filePaths.join(" "),
+          mem.tags.join(" "),
+          mem.content
+        );
+
+        if (mem.status === "active") {
+          activeHashWinner.set(mem.contentHash, mem.id);
+        }
+        idRemap.set(mem.id, mem.id);
+        newlyInsertedIds.add(mem.id);
+        imported++;
+      }
+
+      const explicitLinksByMem = new Map<string, ExportedMemoryEntityRecord[]>();
+      for (const link of bundle.memoryEntities) {
+        if (!newlyInsertedIds.has(link.memoryId)) continue;
+        const list = explicitLinksByMem.get(link.memoryId) ?? [];
+        list.push(link);
+        explicitLinksByMem.set(link.memoryId, list);
+      }
+
+      for (const mem of bundle.memories) {
+        if (!newlyInsertedIds.has(mem.id)) continue;
+        const links = explicitLinksByMem.get(mem.id) ?? deriveFallbackEntityLinks(mem);
+        for (const link of links) {
+          const entityId = this.upsertEntity(link.entityType, link.normalizedName.toLowerCase());
+          this.insertMemoryEntity(mem.id, entityId, link.relationType);
+        }
+      }
+
+      for (const edge of bundle.edges) {
+        const src = idRemap.get(edge.sourceId) ?? edge.sourceId;
+        const tgt = idRemap.get(edge.targetId) ?? edge.targetId;
+        if (src === tgt) continue;
+        if (existingIdStmt.get(this.repoId, src) && existingIdStmt.get(this.repoId, tgt)) {
+          this.insertEdge(src, tgt, edge.edgeType, edge.createdAt);
+        }
+      }
+
+      const hasExportedAuditsFor = new Set<string>();
+      for (const audit of bundle.audits) {
+        if (!newlyInsertedIds.has(audit.memoryId)) continue;
+        hasExportedAuditsFor.add(audit.memoryId);
+        const rel = audit.relatedId ? (idRemap.get(audit.relatedId) ?? audit.relatedId) : null;
+        this.insertAudit(
+          audit.memoryId,
+          audit.action,
+          audit.oldStatus,
+          audit.newStatus,
+          rel,
+          audit.reason,
+          audit.createdAt
+        );
+      }
+
+      const importNow = new Date().toISOString();
+      for (const mem of bundle.memories) {
+        if (!newlyInsertedIds.has(mem.id) || hasExportedAuditsFor.has(mem.id)) continue;
+        this.insertAudit(
+          mem.id,
+          "IMPORTED",
+          null,
+          mem.status,
+          null,
+          `Imported via ${options.mode}`,
+          importNow
+        );
+      }
+    });
+
+    return { imported, skipped };
   }
 
   public getStats(): StorageStatsSnapshot {

@@ -1,6 +1,8 @@
 import type {
   ClassifiedMemoryCandidate,
   ConsolidationCandidateCluster,
+  ImportMode,
+  ParsedImportBundle,
   RepositoryExportSnapshot,
   ResolveConflictInput,
   ResolveConflictResult,
@@ -208,6 +210,15 @@ export interface IMemoryStorageAdapter {
    * and metadata for read-only JSONL/Markdown export. Never writes or migrates.
    */
   exportSnapshot(identity: Pick<ResolvedRepoIdentity, "displayName" | "canonicalRoot">): RepositoryExportSnapshot;
+
+  /**
+   * Atomically imports a pre-validated JSONL bundle in `merge` (idempotent by ID and active
+   * content hash) or `replace` mode, re-keying records and entity hashes to `this.repoId`.
+   */
+  importSnapshot(
+    bundle: ParsedImportBundle,
+    options: { mode: ImportMode }
+  ): { imported: number; skipped: number };
 
   getStats(): StorageStatsSnapshot;
   close(): void;

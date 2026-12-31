@@ -285,6 +285,32 @@ export interface RepositoryExportSnapshot {
   audits: ExportedAuditRecord[];
 }
 
+export type ImportMode = "merge" | "replace";
+
+export interface ImportLineError {
+  line: number;
+  message: string;
+}
+
+export interface ParsedImportBundle {
+  sourceRepoId: string | null;
+  memories: MemoryRecord[];
+  memoryEntities: ExportedMemoryEntityRecord[];
+  edges: ExportedMemoryEdgeRecord[];
+  audits: ExportedAuditRecord[];
+  errors: ImportLineError[];
+}
+
+export interface ImportMemoriesResult {
+  ok: boolean;
+  repoId: string;
+  sourceRepoId: string | null;
+  mode: ImportMode;
+  imported: number;
+  skipped: number;
+  errors: ImportLineError[];
+}
+
 export interface RepoStatusReport {
   repoId: string;
   canonicalRoot: string;

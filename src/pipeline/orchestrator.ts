@@ -5,6 +5,7 @@ import { indexNotice } from "../core/index-notice.js";
 import { checkLinkHealth } from "../core/link-checker.js";
 import { logger } from "../core/logger.js";
 import { formatRepositoryExport } from "../core/memory-export.js";
+import { parseAndValidateImportJsonl } from "../core/memory-import.js";
 import { assertAuthorityWithinLimit, assertMergeSourcesWithinLimit, capAuthority } from "../core/trust.js";
 import { RepoResolver } from "../core/repo-resolver.js";
 import { LexicalFallbackEmbeddingProvider } from "../embeddings/fallback-provider.js";
@@ -16,6 +17,8 @@ import { SqliteStoragePool } from "../storage/sqlite/storage-pool.js";
 import type {
   ClassifiedMemoryCandidate,
   ExportFormat,
+  ImportMemoriesResult,
+  ImportMode,
   MemoryInputEntry,
   MemoryRecord,
   MemoryTier,
@@ -352,6 +355,62 @@ export class MemoryPipelineOrchestrator {
       format,
       output: formatRepositoryExport(snapshot, format, params?.exportedAt),
       counts: snapshot.counts,
+    };
+  }
+
+  /**
+   * Validates and atomically imports a JSONL export payload into one repository (`merge` or `replace`).
+   * Enforces `REX_ALLOWED_ROOTS` and `REX_MAX_AUTHORITY`. If any line fails validation, zero writes occur.
+   */
+  public async importMemories(params: {
+    jsonlContent: string;
+    projectPath?: string;
+    mode?: ImportMode;
+  }): Promise<ImportMemoriesResult> {
+    const mode: ImportMode = params.mode ?? "merge";
+    const identity = this.repoResolver.resolve(params.projectPath);
+    const parsed = parseAndValidateImportJsonl(params.jsonlContent);
+
+    if (parsed.errors.length > 0) {
+      return {
+        ok: false,
+        repoId: identity.repoId,
+        sourceRepoId: parsed.sourceRepoId,
+        mode,
+        imported: 0,
+        skipped: 0,
+        errors: parsed.errors,
+      };
+    }
+
+    assertAuthorityWithinLimit(
+      parsed.memories.map((m) => ({
+        content: m.content,
+        tier: m.tier,
+        sourceAuthority: m.sourceAuthority,
+      })),
+      this.config.maxAuthority
+    );
+
+    this.lastTouchedIdentity = identity;
+    const outcome = await this.storagePool.withAdapter(identity, (adapter) => {
+      const res = adapter.importSnapshot(parsed, { mode });
+      this.hotCache.invalidateRepo(identity.repoId);
+      return res;
+    });
+
+    if (outcome.imported > 0 && this.embeddingProvider.isReady()) {
+      this.scheduleBackgroundBackfill();
+    }
+
+    return {
+      ok: true,
+      repoId: identity.repoId,
+      sourceRepoId: parsed.sourceRepoId,
+      mode,
+      imported: outcome.imported,
+      skipped: outcome.skipped,
+      errors: [],
     };
   }
 
