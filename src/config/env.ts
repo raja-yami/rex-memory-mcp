@@ -38,6 +38,8 @@ export interface RexConfig {
   maxAuthority?: SourceAuthority;
   /** Opt-in bounded 2-hop `WITH RECURSIVE` retrieval graph expansion (`REX_ENABLE_2HOP`). Off by default. */
   enableGraph2Hop: boolean;
+  /** Maximum retained automatic pre-migration database backups per repository (`REX_MAX_BACKUPS`, default: 5). */
+  maxBackups: number;
 }
 
 function resolveDefaultDataDir(): string {
@@ -133,5 +135,6 @@ export function loadConfig(): RexConfig {
     allowedRoots: parseAllowedRoots(process.env.REX_ALLOWED_ROOTS),
     maxAuthority: parseMaxAuthority(process.env.REX_MAX_AUTHORITY),
     enableGraph2Hop: parseBooleanFlag(process.env.REX_ENABLE_2HOP),
+    maxBackups: parsePositiveInt(process.env.REX_MAX_BACKUPS, 5, 1),
   };
 }

@@ -5,6 +5,7 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import * as sqliteVec from "sqlite-vec";
 import { logger } from "../../core/logger.js";
+import { deriveFallbackEntityLinks } from "../../core/memory-import.js";
 import { normalizeRelativeFilePath } from "../../core/repo-resolver.js";
 import { estimateTokens } from "../../core/token-budget.js";
 import { memoryContentHash } from "../../core/content-hash.js";
@@ -15,10 +16,19 @@ import type {
   ConsolidationCandidateCluster,
   EmbeddingStatus,
   EntityType,
+  ExportedAuditRecord,
+  ExportedEntityRecord,
+  ExportedMemoryEdgeRecord,
+  ExportedMemoryEntityRecord,
+  ImportMode,
+  IntegrityReport,
   MemoryEdgeType,
   MemoryRecord,
   MemoryStatus,
   MemoryTier,
+  ParsedImportBundle,
+  RepositoryExportSnapshot,
+  ResolvedRepoIdentity,
   SourceAuthority,
 } from "../../types/memory.js";
 import type {
@@ -29,6 +39,11 @@ import type {
   StorageStatsSnapshot,
   VectorSearchHit,
 } from "../interfaces.js";
+import {
+  createPreMigrationBackup,
+  createPreReplaceBackup,
+  DEFAULT_MAX_PRE_MIGRATION_BACKUPS,
+} from "./backup.js";
 import {
   buildVecTableDdl,
   CORE_SQLITE_DDL,
@@ -50,6 +65,8 @@ export interface SqliteAdapterOptions {
   embeddingModel?: string;
   busyTimeoutMs: number;
   cacheSizeKib: number;
+  /** Maximum retained automatic pre-migration backups per repository (default: 5). */
+  maxBackups?: number;
   /**
    * Open for inspection only: never creates the directory or file, never migrates, never writes DDL,
    * and never loads `sqlite-vec`. Throws when the database file does not exist.
@@ -99,6 +116,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   private readonly dbPath: string;
   private readonly embeddingDims: number;
   private readonly embeddingModel: string;
+  private readonly maxBackups: number;
   private readonly db: DatabaseSync;
   private sqliteVecEnabled = false;
   private embeddingIndex: EmbeddingIndexState = {
@@ -115,6 +133,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     this.dbPath = options.dbPath;
     this.embeddingDims = options.embeddingDims;
     this.embeddingModel = options.embeddingModel ?? LEGACY_EMBEDDING_MODEL;
+    this.maxBackups = options.maxBackups ?? DEFAULT_MAX_PRE_MIGRATION_BACKUPS;
     this.readOnly = options.readOnly === true;
 
     if (this.readOnly) {
@@ -149,8 +168,6 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
     this.db.exec(`
       PRAGMA busy_timeout = ${Math.max(500, Math.floor(options.busyTimeoutMs))};
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
       PRAGMA temp_store = MEMORY;
       PRAGMA foreign_keys = ON;
       PRAGMA cache_size = -${Math.max(2000, Math.floor(options.cacheSizeKib))};
@@ -161,6 +178,25 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const preexisting = Boolean(
       this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories'").get()
     );
+    if (preexisting) {
+      const pending = this.detectPendingMigration();
+      if (pending.required) {
+        createPreMigrationBackup({
+          db: this.db,
+          dbPath: this.dbPath,
+          sqliteVecEnabled: this.sqliteVecEnabled,
+          fromVersion: pending.currentVersion,
+          toVersion: CURRENT_SQLITE_SCHEMA_VERSION,
+          maxBackups: options.maxBackups ?? DEFAULT_MAX_PRE_MIGRATION_BACKUPS,
+        });
+      }
+    }
+
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+    `);
+
     // FTS creation belongs to the migration so a missing v2 index remains detectable.
     this.db.exec(CORE_SQLITE_DDL);
     this.ensureSchemaMigrations(preexisting);
@@ -1007,6 +1043,520 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     return paths;
   }
 
+  public exportSnapshot(
+    identity: Pick<ResolvedRepoIdentity, "displayName" | "canonicalRoot">
+  ): RepositoryExportSnapshot {
+    const { schemaVersion } = this.getSchemaInfo();
+
+    const meta: Record<string, string> = {};
+    const hasMetaTable = Boolean(
+      this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rex_meta'")
+        .get()
+    );
+    if (hasMetaTable) {
+      const metaRows = this.db.prepare("SELECT key, value FROM rex_meta ORDER BY key ASC").all();
+      for (const r of metaRows) {
+        meta[String(r.key)] = String(r.value);
+      }
+    } else {
+      const idx = this.getEmbeddingIndexState();
+      meta.embedding_model_id = idx.indexModel;
+      meta.embedding_dims = String(idx.indexDimensions);
+      meta.embedding_schema_version = String(EMBEDDING_SCHEMA_VERSION);
+    }
+
+    const memoryRows = this.db
+      .prepare(
+        `SELECT * FROM memories
+         WHERE repo_id = ?
+         ORDER BY created_at ASC, id ASC`
+      )
+      .all(this.repoId);
+    const memories = memoryRows.map(mapRowToRecord);
+
+    const entityRows = this.db
+      .prepare(
+        `SELECT id, repo_id, entity_type, normalized_name
+         FROM entities
+         WHERE repo_id = ?
+         ORDER BY id ASC`
+      )
+      .all(this.repoId);
+    const entities: ExportedEntityRecord[] = entityRows.map((r) => ({
+      id: String(r.id),
+      repoId: String(r.repo_id),
+      entityType: String(r.entity_type) as EntityType,
+      normalizedName: String(r.normalized_name),
+    }));
+
+    const memEntityRows = this.db
+      .prepare(
+        `SELECT me.memory_id, me.entity_id, e.entity_type, e.normalized_name, me.relation_type
+         FROM memory_entities me
+         JOIN memories m ON m.id = me.memory_id
+         JOIN entities e ON e.id = me.entity_id
+         WHERE m.repo_id = ?
+         ORDER BY me.memory_id ASC, me.entity_id ASC, me.relation_type ASC`
+      )
+      .all(this.repoId);
+    const memoryEntities: ExportedMemoryEntityRecord[] = memEntityRows.map((r) => ({
+      memoryId: String(r.memory_id),
+      entityId: String(r.entity_id),
+      entityType: String(r.entity_type) as EntityType,
+      normalizedName: String(r.normalized_name),
+      relationType: String(r.relation_type),
+    }));
+
+    const edgeRows = this.db
+      .prepare(
+        `SELECT me.source_id, me.target_id, me.edge_type, me.created_at
+         FROM memory_edges me
+         WHERE EXISTS (SELECT 1 FROM memories m WHERE m.id = me.source_id AND m.repo_id = ?)
+            OR EXISTS (SELECT 1 FROM memories m WHERE m.id = me.target_id AND m.repo_id = ?)
+         ORDER BY me.source_id ASC, me.target_id ASC, me.edge_type ASC`
+      )
+      .all(this.repoId, this.repoId);
+    const edges: ExportedMemoryEdgeRecord[] = edgeRows.map((r) => ({
+      sourceId: String(r.source_id),
+      targetId: String(r.target_id),
+      edgeType: String(r.edge_type) as MemoryEdgeType,
+      createdAt: String(r.created_at),
+    }));
+
+    const auditRows = this.db
+      .prepare(
+        `SELECT a.id, a.memory_id, a.action, a.old_status, a.new_status, a.related_id, a.reason, a.created_at
+         FROM memory_audit_log a
+         JOIN memories m ON m.id = a.memory_id
+         WHERE m.repo_id = ?
+         ORDER BY a.id ASC`
+      )
+      .all(this.repoId);
+    const audits: ExportedAuditRecord[] = auditRows.map((r) => ({
+      id: Number(r.id),
+      memoryId: String(r.memory_id),
+      action: String(r.action),
+      oldStatus: r.old_status !== null && r.old_status !== undefined ? String(r.old_status) : null,
+      newStatus: r.new_status !== null && r.new_status !== undefined ? String(r.new_status) : null,
+      relatedId: r.related_id !== null && r.related_id !== undefined ? String(r.related_id) : null,
+      reason: r.reason !== null && r.reason !== undefined ? String(r.reason) : null,
+      createdAt: String(r.created_at),
+    }));
+
+    return {
+      repoId: this.repoId,
+      canonicalRoot: identity.canonicalRoot,
+      displayName: identity.displayName,
+      schemaVersion,
+      meta,
+      counts: {
+        memories: memories.length,
+        entities: entities.length,
+        memoryEntities: memoryEntities.length,
+        edges: edges.length,
+        audits: audits.length,
+      },
+      memories,
+      entities,
+      memoryEntities,
+      edges,
+      audits,
+    };
+  }
+
+  public importSnapshot(
+    bundle: ParsedImportBundle,
+    options: { mode: ImportMode }
+  ): { imported: number; skipped: number } {
+    if (options.mode === "replace") {
+      const existingCount = Number(
+        this.db.prepare("SELECT COUNT(*) AS n FROM memories WHERE repo_id = ?").get(this.repoId)?.n ?? 0
+      );
+      if (existingCount > 0) {
+        createPreReplaceBackup({
+          db: this.db,
+          dbPath: this.dbPath,
+          sqliteVecEnabled: this.sqliteVecEnabled,
+          maxBackups: this.maxBackups,
+        });
+      }
+    }
+
+    let imported = 0;
+    let skipped = 0;
+
+    this.runInTransaction(() => {
+      if (options.mode === "replace") {
+        if (this.sqliteVecEnabled) {
+          const existingIds = this.db
+            .prepare("SELECT id FROM memories WHERE repo_id = ?")
+            .all(this.repoId);
+          const delVec = this.db.prepare("DELETE FROM memories_vec WHERE memory_id = ?");
+          for (const row of existingIds) {
+            delVec.run(String(row.id));
+          }
+        }
+        this.db
+          .prepare(
+            "DELETE FROM memories_fts WHERE memory_id IN (SELECT id FROM memories WHERE repo_id = ?)"
+          )
+          .run(this.repoId);
+        this.db
+          .prepare(
+            `DELETE FROM memory_edges
+             WHERE source_id IN (SELECT id FROM memories WHERE repo_id = ?)
+                OR target_id IN (SELECT id FROM memories WHERE repo_id = ?)`
+          )
+          .run(this.repoId, this.repoId);
+        this.db
+          .prepare(
+            "DELETE FROM memory_entities WHERE memory_id IN (SELECT id FROM memories WHERE repo_id = ?)"
+          )
+          .run(this.repoId);
+        this.db.prepare("DELETE FROM entities WHERE repo_id = ?").run(this.repoId);
+        this.db
+          .prepare(
+            "DELETE FROM memory_audit_log WHERE memory_id IN (SELECT id FROM memories WHERE repo_id = ?)"
+          )
+          .run(this.repoId);
+        this.db.prepare("DELETE FROM memories WHERE repo_id = ?").run(this.repoId);
+      }
+
+      const activeHashWinner = new Map<string, string>();
+      const existingActiveRows = this.db
+        .prepare("SELECT id, content_hash FROM memories WHERE repo_id = ? AND status = 'active'")
+        .all(this.repoId);
+      for (const r of existingActiveRows) {
+        activeHashWinner.set(String(r.content_hash), String(r.id));
+      }
+
+      const existingIdStmt = this.db.prepare(
+        "SELECT id FROM memories WHERE repo_id = ? AND id = ?"
+      );
+      const insertMemStmt = this.db.prepare(
+        `INSERT INTO memories (
+          id, repo_id, session_id, tier, status, topic_key, content, content_hash,
+          token_count, source_authority, validity_score, conflict_flagged, superseded_by,
+          file_paths_json, symbols_json, tags_json, embedding_status, embedding_blob,
+          access_count, created_at, updated_at, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+      );
+      const insertFtsStmt = this.db.prepare(
+        `INSERT INTO memories_fts (
+          memory_id, topic_key, symbols_text, file_paths_text, tags_text, content
+        ) VALUES (?, ?, ?, ?, ?, ?)`
+      );
+
+      const idRemap = new Map<string, string>();
+      const newlyInsertedIds = new Set<string>();
+
+      for (const mem of bundle.memories) {
+        const byId = existingIdStmt.get(this.repoId, mem.id);
+        if (byId) {
+          skipped++;
+          idRemap.set(mem.id, mem.id);
+          continue;
+        }
+
+        if (mem.status === "active") {
+          const dupActiveId = activeHashWinner.get(mem.contentHash);
+          if (dupActiveId) {
+            skipped++;
+            idRemap.set(mem.id, dupActiveId);
+            continue;
+          }
+        }
+
+        const embStatus: EmbeddingStatus =
+          mem.embeddingStatus === "skipped" ? "skipped" : "pending";
+
+        insertMemStmt.run(
+          mem.id,
+          this.repoId,
+          mem.sessionId,
+          mem.tier,
+          mem.status,
+          mem.topicKey,
+          mem.content,
+          mem.contentHash,
+          mem.tokenCount,
+          mem.sourceAuthority,
+          mem.validityScore,
+          mem.conflictFlagged ? 1 : 0,
+          mem.supersededBy,
+          JSON.stringify(mem.filePaths),
+          JSON.stringify(mem.symbols),
+          JSON.stringify(mem.tags),
+          embStatus,
+          mem.accessCount,
+          mem.createdAt,
+          mem.updatedAt,
+          mem.expiresAt
+        );
+
+        insertFtsStmt.run(
+          mem.id,
+          mem.topicKey ?? "",
+          mem.symbols.join(" "),
+          mem.filePaths.join(" "),
+          mem.tags.join(" "),
+          mem.content
+        );
+
+        if (mem.status === "active") {
+          activeHashWinner.set(mem.contentHash, mem.id);
+        }
+        idRemap.set(mem.id, mem.id);
+        newlyInsertedIds.add(mem.id);
+        imported++;
+      }
+
+      const explicitLinksByMem = new Map<string, ExportedMemoryEntityRecord[]>();
+      for (const link of bundle.memoryEntities) {
+        if (!newlyInsertedIds.has(link.memoryId)) continue;
+        const list = explicitLinksByMem.get(link.memoryId) ?? [];
+        list.push(link);
+        explicitLinksByMem.set(link.memoryId, list);
+      }
+
+      for (const mem of bundle.memories) {
+        if (!newlyInsertedIds.has(mem.id)) continue;
+        const links = explicitLinksByMem.get(mem.id) ?? deriveFallbackEntityLinks(mem);
+        for (const link of links) {
+          const entityId = this.upsertEntity(link.entityType, link.normalizedName.toLowerCase());
+          this.insertMemoryEntity(mem.id, entityId, link.relationType);
+        }
+      }
+
+      for (const edge of bundle.edges) {
+        const src = idRemap.get(edge.sourceId) ?? edge.sourceId;
+        const tgt = idRemap.get(edge.targetId) ?? edge.targetId;
+        if (src === tgt) continue;
+        if (existingIdStmt.get(this.repoId, src) && existingIdStmt.get(this.repoId, tgt)) {
+          this.insertEdge(src, tgt, edge.edgeType, edge.createdAt);
+        }
+      }
+
+      const hasExportedAuditsFor = new Set<string>();
+      for (const audit of bundle.audits) {
+        if (!newlyInsertedIds.has(audit.memoryId)) continue;
+        hasExportedAuditsFor.add(audit.memoryId);
+        const rel = audit.relatedId ? (idRemap.get(audit.relatedId) ?? audit.relatedId) : null;
+        this.insertAudit(
+          audit.memoryId,
+          audit.action,
+          audit.oldStatus,
+          audit.newStatus,
+          rel,
+          audit.reason,
+          audit.createdAt
+        );
+      }
+
+      const importNow = new Date().toISOString();
+      for (const mem of bundle.memories) {
+        if (!newlyInsertedIds.has(mem.id) || hasExportedAuditsFor.has(mem.id)) continue;
+        this.insertAudit(
+          mem.id,
+          "IMPORTED",
+          null,
+          mem.status,
+          null,
+          `Imported via ${options.mode}`,
+          importNow
+        );
+      }
+    });
+
+    return { imported, skipped };
+  }
+
+  public checkIntegrity(): IntegrityReport {
+    let sqliteIntegrity: IntegrityReport["sqliteIntegrity"];
+    try {
+      const rows = this.db.prepare("PRAGMA integrity_check(20)").all();
+      const messages = rows
+        .map((r) => {
+          const firstVal = Object.values(r)[0];
+          return firstVal !== undefined && firstVal !== null ? String(firstVal) : "";
+        })
+        .filter((m) => m.length > 0);
+      const ok = messages.length === 1 && messages[0]!.toLowerCase() === "ok";
+      sqliteIntegrity = {
+        ok,
+        messages: messages.length > 0 ? messages : ["unknown"],
+      };
+    } catch (err) {
+      sqliteIntegrity = {
+        ok: false,
+        messages: [err instanceof Error ? err.message : String(err)],
+      };
+    }
+
+    let foreignKeys: IntegrityReport["foreignKeys"] = { ok: true, violations: 0 };
+    try {
+      const fkRows = this.db.prepare("PRAGMA foreign_key_check").all();
+      foreignKeys = {
+        ok: fkRows.length === 0,
+        violations: fkRows.length,
+      };
+    } catch (err) {
+      logger.debug("PRAGMA foreign_key_check failed during checkIntegrity", err);
+      foreignKeys = { ok: false, violations: 1 };
+    }
+
+    let orphanMemoryEntities = 0;
+    let orphanMemoryEdges = 0;
+    let orphanSupersededBy = 0;
+    try {
+      orphanMemoryEntities = Number(
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n
+             FROM memory_entities me
+             WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = me.memory_id)
+                OR NOT EXISTS (SELECT 1 FROM entities e WHERE e.id = me.entity_id)`
+          )
+          .get()?.n ?? 0
+      );
+      orphanMemoryEdges = Number(
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n
+             FROM memory_edges ed
+             WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = ed.source_id)
+                OR NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = ed.target_id)`
+          )
+          .get()?.n ?? 0
+      );
+      orphanSupersededBy = Number(
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS n
+             FROM memories m
+             WHERE m.repo_id = ?
+               AND m.superseded_by IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM memories target WHERE target.id = m.superseded_by)`
+          )
+          .get(this.repoId)?.n ?? 0
+      );
+    } catch (err) {
+      logger.debug("Orphan scan encountered SQLite error during checkIntegrity", err);
+      sqliteIntegrity = {
+        ok: false,
+        messages: sqliteIntegrity.ok
+          ? [err instanceof Error ? err.message : String(err)]
+          : sqliteIntegrity.messages,
+      };
+    }
+
+    let ftsIndex: IntegrityReport["ftsIndex"];
+    try {
+      const ftsPresent = Boolean(
+        this.db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")
+          .get()
+      );
+      if (!ftsPresent) {
+        ftsIndex = {
+          ok: false,
+          tablePresent: false,
+          missingRows: 0,
+          orphanRows: 0,
+          contentMismatches: 0,
+        };
+      } else {
+        if (!this.readOnly) {
+          this.db.prepare("INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')").run();
+        }
+        const missingRows = Number(
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n
+               FROM memories m
+               WHERE m.repo_id = ?
+                 AND NOT EXISTS (SELECT 1 FROM memories_fts f WHERE f.memory_id = m.id)`
+            )
+            .get(this.repoId)?.n ?? 0
+        );
+        const orphanRows = Number(
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n
+               FROM memories_fts f
+               WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = f.memory_id)`
+            )
+            .get()?.n ?? 0
+        );
+        const contentMismatches = Number(
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS n
+               FROM memories m
+               JOIN memories_fts f ON f.memory_id = m.id
+               WHERE m.repo_id = ?
+                 AND f.content != m.content`
+            )
+            .get(this.repoId)?.n ?? 0
+        );
+
+        // Read-only inverted-index block probe across sample documents
+        const sampleDocs = this.db
+          .prepare("SELECT content FROM memories_fts LIMIT 20")
+          .all();
+        const probeStmt = this.db.prepare(
+          "SELECT COUNT(*) AS n FROM memories_fts WHERE memories_fts MATCH ?"
+        );
+        for (const doc of sampleDocs) {
+          const token = String(doc.content ?? "").match(/[\p{L}\p{N}]{3,}/u)?.[0];
+          if (token) {
+            probeStmt.get(`"${token}"*`);
+          }
+        }
+
+        ftsIndex = {
+          ok: missingRows === 0 && orphanRows === 0 && contentMismatches === 0,
+          tablePresent: true,
+          missingRows,
+          orphanRows,
+          contentMismatches,
+        };
+      }
+    } catch (err) {
+      ftsIndex = {
+        ok: false,
+        tablePresent: true,
+        missingRows: 0,
+        orphanRows: 0,
+        contentMismatches: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    const orphans = {
+      memoryEntities: orphanMemoryEntities,
+      memoryEdges: orphanMemoryEdges,
+      supersededBy: orphanSupersededBy,
+    };
+
+    const ok =
+      sqliteIntegrity.ok &&
+      foreignKeys.ok &&
+      ftsIndex.ok &&
+      orphans.memoryEntities === 0 &&
+      orphans.memoryEdges === 0 &&
+      orphans.supersededBy === 0;
+
+    return {
+      ok,
+      sqliteIntegrity,
+      foreignKeys,
+      ftsIndex,
+      orphans,
+    };
+  }
+
   public getStats(): StorageStatsSnapshot {
     const countsByTier: Record<MemoryTier, number> = {
       working: 0,
@@ -1232,24 +1782,36 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     insert.run("embedding_schema_version", String(EMBEDDING_SCHEMA_VERSION));
   }
 
-  private ensureSchemaMigrations(preexisting: boolean): void {
+  private detectPendingMigration(): {
+    required: boolean;
+    currentVersion: number;
+    ftsMissing: boolean;
+    hasLegacyTokenchars: boolean;
+  } {
     const versionRow = this.db.prepare("PRAGMA user_version").get();
     const currentVersion = Number(versionRow?.user_version ?? 0);
 
     const ftsMasterRow = this.db
-      .prepare(
-        `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'`
-      )
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'")
       .get();
     const ftsSql = ftsMasterRow?.sql ? String(ftsMasterRow.sql) : "";
+    const ftsMissing = !ftsMasterRow;
     const hasLegacyTokenchars = /tokenchars/i.test(ftsSql);
+    const required =
+      ftsMissing || hasLegacyTokenchars || currentVersion < CURRENT_SQLITE_SCHEMA_VERSION;
+    return { required, currentVersion, ftsMissing, hasLegacyTokenchars };
+  }
 
-    if (ftsMasterRow && currentVersion >= CURRENT_SQLITE_SCHEMA_VERSION && !hasLegacyTokenchars) {
+  private ensureSchemaMigrations(preexisting: boolean): void {
+    const { required, currentVersion, ftsMissing, hasLegacyTokenchars } =
+      this.detectPendingMigration();
+
+    if (!required) {
       return;
     }
 
     this.runInTransaction(() => {
-      if (!ftsMasterRow || hasLegacyTokenchars || currentVersion < 2) {
+      if (ftsMissing || hasLegacyTokenchars || currentVersion < 2) {
         const countRow = this.db
           .prepare(`SELECT COUNT(*) AS cnt FROM memories`)
           .get();

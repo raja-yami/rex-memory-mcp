@@ -1,6 +1,10 @@
 import type {
   ClassifiedMemoryCandidate,
   ConsolidationCandidateCluster,
+  ImportMode,
+  IntegrityReport,
+  ParsedImportBundle,
+  RepositoryExportSnapshot,
   ResolveConflictInput,
   ResolveConflictResult,
   MemoryRecord,
@@ -201,6 +205,28 @@ export interface IMemoryStorageAdapter {
    * ordered by `updated_at DESC, id ASC` for read-only link health inspection.
    */
   listActiveFilePaths(): string[];
+
+  /**
+   * Reads a complete deterministic snapshot of memories, entities, links, edges, audit history,
+   * and metadata for read-only JSONL/Markdown export. Never writes or migrates.
+   */
+  exportSnapshot(identity: Pick<ResolvedRepoIdentity, "displayName" | "canonicalRoot">): RepositoryExportSnapshot;
+
+  /**
+   * Atomically imports a pre-validated JSONL bundle in `merge` (idempotent by ID and active
+   * content hash) or `replace` mode, re-keying records and entity hashes to `this.repoId`.
+   */
+  importSnapshot(
+    bundle: ParsedImportBundle,
+    options: { mode: ImportMode }
+  ): { imported: number; skipped: number };
+
+  /**
+   * Runs a strictly read-only integrity check over SQLite B-trees (`PRAGMA integrity_check`),
+   * foreign keys (`PRAGMA foreign_key_check`), `memories_fts` row/index consistency, and orphan
+   * entity/edge/`superseded_by` references.
+   */
+  checkIntegrity(): IntegrityReport;
 
   getStats(): StorageStatsSnapshot;
   close(): void;

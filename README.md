@@ -93,7 +93,7 @@ A missing `memories_fts` table is rebuilt on open, whatever schema version the d
 | `memory_retrieve` | Hybrid search with BM25, file/symbol links and available vectors. `max_tokens` (100–8,000, default `1200`) limits the estimated size of the complete JSON text response, including metadata. File and symbol lists may be shortened and items omitted. When `omittedCount > 0`, optional `tokensIfAll` estimates the budget required to return all candidates without omitting any (omitted when `omittedCount === 0`). Actual model token counts can differ. |
 | `memory_resolve_conflict` | Reconcile ambiguous conflicts or merge/invalidate outdated plans in one audited transaction. |
 | `memory_prune` | Apply TTL expiration, deduplication and optional aggressive episodic decay atomically. Pending vectors are backfilled separately when ONNX is ready and `dry_run` is false. `prepare_consolidation` also lists clusters. `dry_run: true` counts what a real prune would archive through a read-only connection. It writes nothing, creates no database, and does not migrate an old one. For a repository with no database it returns zero counts and `status: "not_initialized"`. |
-| `memory_status` | Read-only. It never creates, migrates or writes a database. For a repository with no database it returns `status: "not_initialized"` with the `repoId`, the expected `dbPath` and the configured embedding model. For a database still at schema version 2 it reports `schemaVersion: 2` and `migrationPending: true`; the migration runs on the first store, retrieve, resolve or non-dry-run prune. Inspect `repo_id`, SQLite statistics, the `sqliteVecEnabled` flag, active counts by tier, process-wide query cache hit rate and embedding state. `embeddingEngine.modelId` and `dimensions` show the configuration. `indexModel`, `indexDimensions` and `indexStatus` (`ok`, `mismatch_dims`, `mismatch_model`) show the vector index stored in the database. This does not run an index integrity check. When the index does not match the configuration, the result also carries a `notice` string (see below). With opt-in `check_links: true` (default `false`), it also runs an advisory read-only filesystem check on up to 500 unique original-case `file_paths` across active, non-expired memories under `canonicalRoot`, walking path segments via `fs.lstatSync` (with bounded ancestor directory checks up to `4x` the unique-path limit, i.e., 2,000 calls) without following symlinks or directory junctions, returning `linkHealth: { checked, missing, truncated, uncheckedCount }` (omitted when `check_links` is off or the repository is `not_initialized`; `truncated: true` and `uncheckedCount` mark partial scans). |
+| `memory_status` | Read-only. It never creates, migrates or writes a database. For a repository with no database it returns `status: "not_initialized"` with the `repoId`, the expected `dbPath` and the configured embedding model. For a database still at schema version 2 it reports `schemaVersion: 2` and `migrationPending: true`; the migration runs on the first store, retrieve, resolve or non-dry-run prune. Inspect `repo_id`, SQLite statistics, the `sqliteVecEnabled` flag, active counts by tier, process-wide query cache hit rate and embedding state. `embeddingEngine.modelId` and `dimensions` show the configuration. `indexModel`, `indexDimensions` and `indexStatus` (`ok`, `mismatch_dims`, `mismatch_model`) show the vector index stored in the database. By default it does not run an integrity check. When the index does not match the configuration, the result also carries a `notice` string (see below). With opt-in `check_links: true` (default `false`), it runs an advisory read-only filesystem check on up to 500 unique original-case `file_paths` across active, non-expired memories under `canonicalRoot`, walking path segments via `fs.lstatSync` (with bounded ancestor directory checks up to `4x` the unique-path limit, i.e., 2,000 calls) without following symlinks or directory junctions, returning `linkHealth: { checked, missing, truncated, uncheckedCount }` (omitted when `check_links` is off or the repository is `not_initialized`; `truncated: true` and `uncheckedCount` mark partial scans). With opt-in `check_integrity: true` (default `false`), it runs a read-only SQLite `PRAGMA integrity_check`, foreign-key check, `memories_fts` row/content consistency check, and orphan entity/edge/`superseded_by` scan, returning `integrity: { ok, sqliteIntegrity, foreignKeys, ftsIndex, orphans }` (omitted when `check_integrity` is off or the repository is `not_initialized`). |
 | `memory://current/overview` | Compact JSON snapshot of active procedural rules, semantic architecture facts, and current working focus. |
 | `memory://current/conflicts` | Up to 25 active memories flagged with unresolved conflicts, most recently updated first. |
 
@@ -117,6 +117,7 @@ A missing `memories_fts` table is rebuilt on open, whatever schema version the d
 | `REX_SQLITE_BUSY_TIMEOUT_MS` | `5000` | SQLite `busy_timeout` (ms) for multi-window concurrency. |
 | `REX_SHARE_WORKTREES` | `false` | Set `true` to share one `repo_id` across clones/worktrees with identical git origin. |
 | `REX_ENABLE_2HOP` | `false` (off) | Set `1` or `true` to enable bounded 2-hop `WITH RECURSIVE` graph expansion during `memory_retrieve` across shared non-hub entities (`degree <= 6`, non-topic) and `SUPERSEDES`/`CONFLICTS_WITH` edges (`+0.06` bonus, active memories only). |
+| `REX_MAX_BACKUPS` | `5` | Maximum automatic pre-migration SQLite backups (`repos/<repo_id>/backups/memory.v<from>-to-v<to>.<timestamp>.bak.db`) retained per repository. |
 | `REX_ALLOWED_ROOTS` | unset (off) | Absolute paths separated by `;` on Windows and `:` elsewhere. When set, a project must be inside one of them, whether it comes from `project_path`, the MCP workspace root, or the working directory. Others fail with `PROJECT_PATH_NOT_ALLOWED`. The check also applies to the Git root of the project, so listing only a subfolder of a repository rejects every call, and the error names that Git root. A relative entry stops the server at start. |
 | `REX_MAX_AUTHORITY` | unset (no limit) | `user_explicit`, `verified_code`, or `agent_inferred`. Highest `source_authority` a `memory_store` entry may carry. One entry above it rejects the whole batch with `AUTHORITY_EXCEEDS_LIMIT` and stores nothing. Any other value stops the server at start. A `memory_resolve_conflict` merge stores its entry as `user_explicit`, capped at this limit. A merge of memories that were stored above the limit is rejected with `AUTHORITY_EXCEEDS_LIMIT` and changes nothing. Use `keep_winner` or `invalidate_all` for those. |
 | `REX_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, or `silent` (always emitted to `stderr`). |
@@ -133,7 +134,39 @@ node dist/index.js --reindex --project /path/to/repo
 
 `--reindex` re-embeds the active memories of one repository with the model set in `REX_EMBEDDING_MODEL` and `REX_EMBEDDING_DIMS`, replaces the vector table, and updates the recorded model. Without `--project` it uses the current directory. It needs `REX_EMBEDDING_MODE=onnx` and downloads the model if it is not cached, so it refuses to run in `bm25-only` mode and when no database exists for the project. Memory text, history, and links are not changed. Only active memories get a new vector. Replaced and expired memories keep their text but lose their stored vector, so after a rebuild they are found by keyword (BM25) search only, not by meaning. The new index is built in memory first and swapped in one transaction, so a failure leaves the old index in place. Run it once per repository. It is a command-line option only. No MCP tool can start it. Afterwards `embeddingEngine.indexStatus` is `ok`.
 
-**Upgrading from 0.1.x.** The first time a 0.1.x database is opened, Rex migrates it from schema version 2 to 3. The migration only adds a `rex_meta` table. It records `Xenova/all-MiniLM-L6-v2` as the model and the dimension of the existing vector table. If you had used another model on a 0.1.x database, run `--reindex` once so the record is correct.
+**Upgrading from 0.1.x.** The first time a 0.1.x database is opened for writing, Rex creates a fail-safe pre-migration backup under `repos/<repo_id>/backups/` and migrates the database from schema version 2 to 3 in one transaction (adding `rex_meta`). If backup creation fails, migration aborts before modifying `memory.db`. The migration records `Xenova/all-MiniLM-L6-v2` as the model and the dimension of the existing vector table. If you had used another model on a 0.1.x database, run `--reindex` once so the record is correct.
+
+### Exporting, importing, repo mapping, and integrity CLI commands
+
+```bash
+# Read-only export (JSONL for deterministic backup/round-trip, or single compact Markdown with privacy notice)
+node dist/index.js --export --project /path/to/repo --format jsonl --out backup.jsonl
+node dist/index.js --export --project /path/to/repo --format markdown --out MEMORY_EXPORT.md
+
+# Validated, idempotent JSONL import (merge or replace; --mode replace requires --confirm and creates a pre-replace backup; cross-repo_id requires --from-repo or --allow-repo-remap)
+node dist/index.js --import backup.jsonl --project /path/to/repo --mode merge
+node dist/index.js --import backup.jsonl --project /path/to/repo --mode replace --confirm
+node dist/index.js --import backup.jsonl --project /path/to/moved-repo --from-repo <old_repo_id>
+
+# Discover existing databases and propose legacy -> new repo_id mappings (merges only with --confirm)
+node dist/index.js --map-repos --project /path/to/moved-repo
+node dist/index.js --map-repos --project /path/to/moved-repo --from <old_repo_id> --confirm
+
+# Read-only SQLite, FTS5, foreign-key, and orphan integrity check
+node dist/index.js --check-integrity --project /path/to/repo
+```
+
+### Restoring from a backup
+
+Automatic backups (pre-migration `memory.v<from>-to-v<to>.<timestamp>.bak.db` and pre-replace `memory.pre-replace.<timestamp>.bak.db`) are stored under `<REX_MEMORY_DIR>/repos/<repo_id>/backups/`.
+
+1. **Stop** any running Rex MCP server or editor client using that repository database.
+2. Copy the current `memory.db` aside (if you want to keep it), remove any leftover `memory.db-wal` and `memory.db-shm` files, and copy the chosen `.bak.db` file to `<REX_MEMORY_DIR>/repos/<repo_id>/memory.db`.
+3. Verify the restored database before reopening clients:
+
+```bash
+node dist/index.js --check-integrity --project /path/to/repo
+```
 
 ## Development & Testing
 

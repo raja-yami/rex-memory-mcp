@@ -4,6 +4,14 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Read-only `--export` CLI (`--format jsonl|markdown`, optional `--project <path>` and `--out <file>`, ADR 0004 #5): exports memories across all tiers and statuses, entity links, `SUPERSEDES`/`CONFLICTS_WITH` edges, audit log, and metadata as deterministic JSONL or as a single compact Markdown document with YAML front matter and an explicit privacy warning (`X-2`), enforcing `REX_ALLOWED_ROOTS` without creating or migrating databases.
+- Validated, idempotent `--import <file>` CLI (`--mode merge|replace`): validates JSONL line-by-line before writing (reporting exact line errors without mutating storage), deduplicates idempotently by memory ID and active content hash, and enforces `REX_ALLOWED_ROOTS` and `REX_MAX_AUTHORITY`.
+- Safe `repo_id` mapping and cross-repository import guards: `--import` rejects cross-`repo_id` files by default (`REPO_ID_MISMATCH`) unless `--from-repo <old_id>` or `--allow-repo-remap` is provided; `--map-repos` lists existing databases in `REX_MEMORY_DIR/repos` read-only, proposes old-to-new `repo_id` matches by slug and existing workspace files, requires `--confirm` (`CONFIRMATION_REQUIRED`) before merging, and preserves the source database unless `--delete-source` is also confirmed.
+- Fail-safe automatic pre-migration SQLite backups (`repos/<repo_id>/backups/memory.v<from>-to-v<to>.<timestamp>.bak.db`) using consistent `VACUUM INTO` snapshots with `REX_MAX_BACKUPS` retention (default `5`), aborting migration with `PRE_MIGRATION_BACKUP_FAILED` before any DDL or write if backup creation fails.
+- Opt-in read-only `check_integrity` parameter on `memory_status` (default `false`) and `--check-integrity` CLI, validating SQLite `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, `memories_fts` row/content consistency, and orphan entity/edge/`superseded_by` links without modifying storage.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

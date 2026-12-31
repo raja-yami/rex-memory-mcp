@@ -230,6 +230,156 @@ export interface LinkHealthReport {
   uncheckedCount: number;
 }
 
+export interface IntegrityReport {
+  ok: boolean;
+  sqliteIntegrity: {
+    ok: boolean;
+    messages: string[];
+  };
+  foreignKeys: {
+    ok: boolean;
+    violations: number;
+  };
+  ftsIndex: {
+    ok: boolean;
+    tablePresent: boolean;
+    missingRows: number;
+    orphanRows: number;
+    contentMismatches: number;
+    error?: string;
+  };
+  orphans: {
+    memoryEntities: number;
+    memoryEdges: number;
+    supersededBy: number;
+  };
+}
+
+export type ExportFormat = "jsonl" | "markdown";
+
+export interface ExportedEntityRecord {
+  id: string;
+  repoId: string;
+  entityType: EntityType;
+  normalizedName: string;
+}
+
+export interface ExportedMemoryEntityRecord {
+  memoryId: string;
+  entityId: string;
+  entityType: EntityType;
+  normalizedName: string;
+  relationType: string;
+}
+
+export interface ExportedMemoryEdgeRecord {
+  sourceId: string;
+  targetId: string;
+  edgeType: MemoryEdgeType;
+  createdAt: string;
+}
+
+export interface ExportedAuditRecord {
+  id: number;
+  memoryId: string;
+  action: string;
+  oldStatus: string | null;
+  newStatus: string | null;
+  relatedId: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface RepositoryExportSnapshot {
+  repoId: string;
+  canonicalRoot: string;
+  displayName: string;
+  schemaVersion: number;
+  meta: Record<string, string>;
+  counts: {
+    memories: number;
+    entities: number;
+    memoryEntities: number;
+    edges: number;
+    audits: number;
+  };
+  memories: MemoryRecord[];
+  entities: ExportedEntityRecord[];
+  memoryEntities: ExportedMemoryEntityRecord[];
+  edges: ExportedMemoryEdgeRecord[];
+  audits: ExportedAuditRecord[];
+}
+
+export type ImportMode = "merge" | "replace";
+
+export interface ImportLineError {
+  line: number;
+  message: string;
+}
+
+export interface ParsedImportBundle {
+  sourceRepoId: string | null;
+  memories: MemoryRecord[];
+  memoryEntities: ExportedMemoryEntityRecord[];
+  edges: ExportedMemoryEdgeRecord[];
+  audits: ExportedAuditRecord[];
+  errors: ImportLineError[];
+}
+
+export interface ImportMemoriesResult {
+  ok: boolean;
+  repoId: string;
+  sourceRepoId: string | null;
+  remappedRepoId: boolean;
+  mode: ImportMode;
+  imported: number;
+  skipped: number;
+  errors: ImportLineError[];
+}
+
+export interface DiscoveredRepoDatabase {
+  repoId: string;
+  slug: string;
+  dbPath: string;
+  dbSizeBytes: number;
+  schemaVersion: number;
+  activeMemories: number;
+  totalMemories: number;
+  latestUpdatedAt: string | null;
+}
+
+export interface RepoIdMappingProposal {
+  fromRepoId: string;
+  toRepoId: string;
+  slugMatch: boolean;
+  matchingFilesCount: number;
+  checkedFilesCount: number;
+  activeMemories: number;
+  totalMemories: number;
+  score: number;
+}
+
+export interface RepoIdMappingPlan {
+  target: {
+    repoId: string;
+    slug: string;
+    canonicalRoot: string;
+    hasDatabase: boolean;
+  };
+  databases: DiscoveredRepoDatabase[];
+  proposals: RepoIdMappingProposal[];
+}
+
+export interface ApplyRepoIdMappingResult {
+  ok: boolean;
+  fromRepoId: string;
+  toRepoId: string;
+  mode: ImportMode;
+  imported: number;
+  skipped: number;
+  sourceDeleted: boolean;
+}
+
 export interface RepoStatusReport {
   repoId: string;
   canonicalRoot: string;
@@ -263,6 +413,8 @@ export interface RepoStatusReport {
   };
   /** Only present when `check_links: true` is passed to `memory_status`. Advisory read-only scan. */
   linkHealth?: LinkHealthReport;
+  /** Only present when `check_integrity: true` is passed to `memory_status`. Read-only DB/FTS/orphan validation. */
+  integrity?: IntegrityReport;
   /** Only present when the vector index does not match the configuration. */
   notice?: string;
   /**
