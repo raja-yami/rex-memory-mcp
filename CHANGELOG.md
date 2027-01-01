@@ -4,22 +4,27 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Added
 
-- Optional multilingual-e5-small profile with query and passage prefixes,
-  multilingual MCP guidance, measured memory costs and a mixed ID/EN benchmark.
-- REX_OFFLINE_ONLY for local model loading with interactive BM25 fallback.
-
-### Fixed
-
-- Report offline ONNX load failures in status and budgeted BM25 retrieval notices.
-- Use English guidance in BM25-only mode and show the project flag in mismatch notices.
+- Resolve embedding profiles via `REX_EMBEDDING_PROFILE`. The `default` profile uses `Xenova/all-MiniLM-L6-v2` (384 dimensions). The opt-in `multilingual-e5-small` profile uses a quantized q8 model (384 dimensions) with `query:` and `passage:` prefixes, as documented in ADR 0005.
+- Add strict offline model loading via `REX_OFFLINE_ONLY` (default `false`). It sets `allowRemoteModels = false` and makes zero remote model fetch attempts when the local cache is empty.
+- Add an Indonesian–English mixed benchmark corpus (`bench/mixed.mjs` and `bench/baseline.json`) and tests that characterize FTS5 behavior for Indonesian affixes and technical tokens (`tests/fts-indonesian.test.mjs`).
 
 ### Changed
 
-- MiniLM remains the default. Switching profiles requires --reindex per repo.
-  Unknown profiles, reserved #profile= model IDs and invalid explicit dimensions
-  now stop startup instead of silently using a fallback. SQLite stays at v4.
+- Report keyword-only (BM25) fallback in `memory_status` and in `memory_retrieve` notices within `max_tokens`. For an offline cache miss, run `--warmup` while online or provision a local model cache. For an embedding mismatch, rebuild the active repository's index with `rex-memory-mcp --reindex --project "PROJECT_ROOT"`, substituting its absolute path.
+- Tie MCP language guidance to the active search mode. `bm25-only` keeps technical English guidance even when a multilingual profile is configured. E5 in ONNX mode supports Indonesian, English, and mixed text.
+- Reject unknown embedding profiles, reserved `#profile=` model IDs, and invalid explicit dimensions at startup.
+- Record Phase 4 G6 closure and Prelint follow-up decisions in `Plan-Development-Rex.md`.
+- Keep SQLite at schema v4, FTS5 on `unicode61`, and credential screening (`REX_BLOCK_SECRETS`) off by default.
+
+### Verified
+
+- Typecheck and build passed. All 143 tests passed.
+- The BM25-only benchmark regression check passed.
+- VerdictGate strict full check passed with verified evidence and complete coverage.
 
 ## [0.4.1] - 2027-01-01
 
@@ -134,6 +139,7 @@ Commit `9e0f5c6`: "feat: initial release of Rex Memory MCP v0.1.0".
 - Hybrid retrieval with BM25 (FTS5) and vectors (`sqlite-vec`), with a lazy ONNX embedding model and a BM25-only fallback.
 - Conflict resolution by content hash, `topic_key`, and `source_authority`.
 
+[0.5.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.2.0...v0.3.0
