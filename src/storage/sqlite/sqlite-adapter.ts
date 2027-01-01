@@ -14,14 +14,17 @@ import type {
   ResolveConflictInput,
   ResolveConflictResult,
   ConsolidationCandidateCluster,
+  DiagnosticStorageSummary,
   EmbeddingStatus,
   EntityType,
   ExportedAuditRecord,
   ExportedEntityRecord,
   ExportedMemoryEdgeRecord,
   ExportedMemoryEntityRecord,
+  HotModuleEntry,
   ImportMode,
   IntegrityReport,
+  LinkProvenance,
   MemoryEdgeType,
   MemoryRecord,
   MemoryStatus,
@@ -30,6 +33,9 @@ import type {
   RepositoryExportSnapshot,
   ResolvedRepoIdentity,
   SourceAuthority,
+  SupersedeChainDiagnostic,
+  UnreadMemoryDiagnostic,
+  UnresolvedConflictDiagnostic,
 } from "../../types/memory.js";
 import type {
   EmbeddingIndexState,
@@ -1554,6 +1560,254 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       foreignKeys,
       ftsIndex,
       orphans,
+    };
+  }
+
+  public getDiagnosticSummary(): DiagnosticStorageSummary {
+    const latestRow = this.db
+      .prepare("SELECT MAX(updated_at) AS latest FROM memories WHERE repo_id = ?")
+      .get(this.repoId);
+    const latestUpdatedAt =
+      latestRow?.latest !== null && latestRow?.latest !== undefined
+        ? String(latestRow.latest)
+        : null;
+
+    const entityCountsByType: Record<EntityType, number> = {
+      file: 0,
+      symbol: 0,
+      error_code: 0,
+      topic: 0,
+    };
+    const entRows = this.db
+      .prepare(
+        `SELECT entity_type, COUNT(*) AS cnt
+         FROM entities
+         WHERE repo_id = ?
+         GROUP BY entity_type`
+      )
+      .all(this.repoId);
+    for (const r of entRows) {
+      const et = String(r.entity_type);
+      if (et === "file" || et === "symbol" || et === "error_code" || et === "topic") {
+        entityCountsByType[et] = Number(r.cnt);
+      }
+    }
+
+    const provenanceCounts: Record<LinkProvenance, number> = {
+      explicit: 0,
+      extracted: 0,
+      heuristic: 0,
+      unknown: 0,
+    };
+    const hasProvenanceCol = this.db
+      .prepare("PRAGMA table_info(memory_entities)")
+      .all()
+      .some((col) => String(col.name) === "provenance");
+    if (hasProvenanceCol) {
+      const provRows = this.db
+        .prepare(
+          `SELECT me.provenance AS prov, COUNT(*) AS cnt
+           FROM memory_entities me
+           JOIN memories m ON m.id = me.memory_id
+           WHERE m.repo_id = ?
+           GROUP BY me.provenance`
+        )
+        .all(this.repoId);
+      for (const r of provRows) {
+        const prov = String(r.prov);
+        if (prov === "explicit" || prov === "extracted" || prov === "heuristic" || prov === "unknown") {
+          provenanceCounts[prov] = Number(r.cnt);
+        } else {
+          provenanceCounts.unknown += Number(r.cnt);
+        }
+      }
+    } else {
+      const totalLinksRow = this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt
+           FROM memory_entities me
+           JOIN memories m ON m.id = me.memory_id
+           WHERE m.repo_id = ?`
+        )
+        .get(this.repoId);
+      provenanceCounts.unknown = Number(totalLinksRow?.cnt ?? 0);
+    }
+
+    const moduleMap = new Map<string, { count: number; tiers: Set<MemoryTier> }>();
+    const activeFileRows = this.db
+      .prepare(
+        `SELECT tier, file_paths_json
+         FROM memories
+         WHERE repo_id = ? AND ${LIVE} AND file_paths_json != '[]'
+         ORDER BY id ASC`
+      )
+      .all(this.repoId);
+    for (const row of activeFileRows) {
+      const tier = parseMemoryTier(row.tier);
+      const uniqueFiles = new Set(safeParseStringArray(String(row.file_paths_json ?? "[]")));
+      for (const fp of uniqueFiles) {
+        const entry = moduleMap.get(fp) ?? { count: 0, tiers: new Set<MemoryTier>() };
+        entry.count++;
+        entry.tiers.add(tier);
+        moduleMap.set(fp, entry);
+      }
+    }
+    const hotModules: HotModuleEntry[] = [...moduleMap.entries()]
+      .map(([filePath, info]) => ({
+        filePath,
+        activeMemoryCount: info.count,
+        tiers: [...info.tiers].sort(),
+      }))
+      .sort((a, b) => b.activeMemoryCount - a.activeMemoryCount || a.filePath.localeCompare(b.filePath))
+      .slice(0, 15);
+
+    const conflictRows = this.db
+      .prepare(
+        `SELECT id, tier, topic_key, source_authority, updated_at, content
+         FROM memories
+         WHERE repo_id = ? AND ${LIVE} AND conflict_flagged = 1
+         ORDER BY updated_at DESC, id ASC
+         LIMIT 20`
+      )
+      .all(this.repoId);
+    const conflictEdgeStmt = this.db.prepare(
+      `SELECT source_id, target_id
+       FROM memory_edges
+       WHERE edge_type = 'CONFLICTS_WITH' AND (source_id = ? OR target_id = ?)`
+    );
+    const unresolvedConflicts: UnresolvedConflictDiagnostic[] = conflictRows.map((r) => {
+      const id = String(r.id);
+      const related = new Set<string>();
+      for (const er of conflictEdgeStmt.all(id, id)) {
+        const src = String(er.source_id);
+        const tgt = String(er.target_id);
+        if (src !== id) related.add(src);
+        if (tgt !== id) related.add(tgt);
+      }
+      return {
+        id,
+        tier: parseMemoryTier(r.tier),
+        topicKey: r.topic_key !== null && r.topic_key !== undefined ? String(r.topic_key) : null,
+        sourceAuthority: parseSourceAuthority(r.source_authority),
+        updatedAt: String(r.updated_at),
+        relatedIds: [...related].sort(),
+        preview: String(r.content ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
+      };
+    });
+
+    const unreadRows = this.db
+      .prepare(
+        `SELECT id, tier, topic_key, updated_at, token_count, content
+         FROM memories
+         WHERE repo_id = ? AND ${LIVE} AND access_count = 0
+         ORDER BY updated_at ASC, id ASC
+         LIMIT 15`
+      )
+      .all(this.repoId);
+    const unreadActiveMemories: UnreadMemoryDiagnostic[] = unreadRows.map((r) => ({
+      id: String(r.id),
+      tier: parseMemoryTier(r.tier),
+      topicKey: r.topic_key !== null && r.topic_key !== undefined ? String(r.topic_key) : null,
+      updatedAt: String(r.updated_at),
+      tokenCount: Number(r.token_count ?? 0),
+      preview: String(r.content ?? "").replace(/\s+/g, " ").trim().slice(0, 140),
+    }));
+
+    const childrenByParent = new Map<string, Set<string>>();
+    const addLink = (parentId: string, childId: string): void => {
+      if (parentId === childId) return;
+      const set = childrenByParent.get(parentId) ?? new Set<string>();
+      set.add(childId);
+      childrenByParent.set(parentId, set);
+    };
+
+    const supByRows = this.db
+      .prepare(
+        `SELECT id, superseded_by
+         FROM memories
+         WHERE repo_id = ? AND superseded_by IS NOT NULL`
+      )
+      .all(this.repoId);
+    for (const r of supByRows) {
+      addLink(String(r.superseded_by), String(r.id));
+    }
+
+    const supEdgeRows = this.db
+      .prepare(
+        `SELECT e.source_id, e.target_id
+         FROM memory_edges e
+         JOIN memories m ON m.id = e.source_id
+         WHERE m.repo_id = ? AND e.edge_type = 'SUPERSEDES'`
+      )
+      .all(this.repoId);
+    for (const r of supEdgeRows) {
+      addLink(String(r.source_id), String(r.target_id));
+    }
+
+    const supersedeChains: SupersedeChainDiagnostic[] = [];
+    if (childrenByParent.size > 0) {
+      const rootIds = [...childrenByParent.keys()].sort();
+      const activeRoots: Array<{
+        id: string;
+        topicKey: string | null;
+        tier: MemoryTier;
+        updatedAt: string;
+      }> = [];
+      for (let offset = 0; offset < rootIds.length; offset += 200) {
+        const chunk = rootIds.slice(offset, offset + 200);
+        const placeholders = chunk.map(() => "?").join(", ");
+        const rows = this.db
+          .prepare(
+            `SELECT id, topic_key, tier, updated_at
+             FROM memories
+             WHERE repo_id = ? AND ${LIVE} AND id IN (${placeholders})`
+          )
+          .all(this.repoId, ...chunk);
+        for (const r of rows) {
+          activeRoots.push({
+            id: String(r.id),
+            topicKey: r.topic_key !== null && r.topic_key !== undefined ? String(r.topic_key) : null,
+            tier: parseMemoryTier(r.tier),
+            updatedAt: String(r.updated_at),
+          });
+        }
+      }
+
+      activeRoots.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+      for (const root of activeRoots.slice(0, 15)) {
+        const visited = new Set<string>();
+        const queue: Array<{ id: string; depth: number }> = [{ id: root.id, depth: 0 }];
+        while (queue.length > 0) {
+          const current = queue.shift()!;
+          if (current.depth >= 10) continue;
+          const nextIds = childrenByParent.get(current.id);
+          if (!nextIds) continue;
+          for (const childId of nextIds) {
+            if (childId === root.id || visited.has(childId)) continue;
+            visited.add(childId);
+            queue.push({ id: childId, depth: current.depth + 1 });
+          }
+        }
+        if (visited.size > 0) {
+          supersedeChains.push({
+            activeId: root.id,
+            topicKey: root.topicKey,
+            tier: root.tier,
+            supersededIds: [...visited].sort(),
+            updatedAt: root.updatedAt,
+          });
+        }
+      }
+    }
+
+    return {
+      latestUpdatedAt,
+      entityCountsByType,
+      provenanceCounts,
+      hotModules,
+      unresolvedConflicts,
+      unreadActiveMemories,
+      supersedeChains,
     };
   }
 

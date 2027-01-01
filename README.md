@@ -154,6 +154,10 @@ node dist/index.js --map-repos --project /path/to/moved-repo --from <old_repo_id
 
 # Read-only SQLite, FTS5, foreign-key, and orphan integrity check
 node dist/index.js --check-integrity --project /path/to/repo
+
+# Deterministic read-only diagnostic report (Markdown by default; optional JSON, link health, Mermaid topology)
+node dist/index.js --report --project /path/to/repo --check-links --mermaid
+node dist/index.js --report --project /path/to/repo --check-links --format json
 ```
 
 ### Restoring from a backup

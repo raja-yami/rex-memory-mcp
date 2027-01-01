@@ -6,6 +6,7 @@ import { checkLinkHealth } from "../core/link-checker.js";
 import { logger } from "../core/logger.js";
 import { formatRepositoryExport } from "../core/memory-export.js";
 import { parseAndValidateImportJsonl } from "../core/memory-import.js";
+import { formatDiagnosticReport } from "../core/memory-report.js";
 import {
   buildRepoMappingPlan,
   exportLegacyRepoToJsonl,
@@ -27,6 +28,7 @@ import { SqliteStoragePool } from "../storage/sqlite/storage-pool.js";
 import type {
   ApplyRepoIdMappingResult,
   ClassifiedMemoryCandidate,
+  DiagnosticReport,
   ExportFormat,
   ImportMemoriesResult,
   ImportMode,
@@ -37,6 +39,7 @@ import type {
   PruneStrategy,
   ReindexResult,
   RepoIdMappingPlan,
+  ReportFormat,
   RepositoryExportSnapshot,
   NotInitializedStatusReport,
   RepoStatusReport,
@@ -615,6 +618,84 @@ export class MemoryPipelineOrchestrator {
       ...(notice === undefined ? {} : { notice }),
       ...(schema.migrationPending ? { schemaVersion: schema.schemaVersion, migrationPending: true as const } : {}),
     };
+  }
+
+  /**
+   * Builds a strictly read-only, deterministic diagnostic report (never creates or migrates DBs).
+   * Enforces `REX_ALLOWED_ROOTS` via `repoResolver.resolve()`.
+   */
+  public async generateReport(params?: {
+    projectPath?: string;
+    checkLinks?: boolean;
+    format?: ReportFormat;
+    includeMermaid?: boolean;
+  }): Promise<{ report: DiagnosticReport; format: ReportFormat; output: string }> {
+    const format: ReportFormat = params?.format ?? "markdown";
+    const checkLinks = params?.checkLinks === true;
+    const includeMermaid = params?.includeMermaid === true;
+    const identity = this.repoResolver.resolve(params?.projectPath);
+
+    if (!this.storagePool.hasDatabase(identity)) {
+      throw new Error(
+        `No Rex database exists for '${identity.canonicalRoot}' (not_initialized).`
+      );
+    }
+
+    const report = await this.storagePool.withReadOnlyAdapter(identity, (adapter) => {
+      if (!adapter.isInitialized()) {
+        throw new Error(
+          `No Rex database exists for '${identity.canonicalRoot}' (not_initialized).`
+        );
+      }
+      const stats = adapter.getStats();
+      const index = adapter.getEmbeddingIndexState();
+      const schema = adapter.getSchemaInfo();
+      const integrity = adapter.checkIntegrity();
+      const summary = adapter.getDiagnosticSummary();
+      const linkHealth = checkLinks
+        ? checkLinkHealth(identity.canonicalRoot, adapter.listActiveFilePaths())
+        : undefined;
+      const notice = indexNotice(index.status);
+
+      const diagnostic: DiagnosticReport = {
+        repoId: identity.repoId,
+        displayName: identity.displayName,
+        canonicalRoot: identity.canonicalRoot,
+        dbPath: stats.dbPath,
+        dbSizeBytes: stats.dbSizeBytes,
+        schemaVersion: schema.schemaVersion,
+        migrationPending: schema.migrationPending,
+        sqliteVecEnabled: stats.sqliteVecEnabled,
+        dataVersion: stats.dataVersion,
+        latestUpdatedAt: summary.latestUpdatedAt,
+        countsByTier: stats.countsByTier,
+        supersededCount: stats.supersededCount,
+        archivedCount: stats.archivedCount,
+        pendingEmbeddingsCount: stats.pendingEmbeddingsCount,
+        unresolvedConflictsCount: stats.unresolvedConflictsCount,
+        embeddingIndex: {
+          configuredMode: this.embeddingProvider.configuredMode,
+          configuredModel: this.embeddingProvider.modelId,
+          configuredDimensions: this.embeddingProvider.dimensions,
+          indexStatus: index.status,
+          indexModel: index.indexModel,
+          indexDimensions: index.indexDimensions,
+        },
+        integrity,
+        ...(linkHealth === undefined ? {} : { linkHealth }),
+        entityCountsByType: summary.entityCountsByType,
+        provenanceCounts: summary.provenanceCounts,
+        hotModules: summary.hotModules,
+        unresolvedConflicts: summary.unresolvedConflicts,
+        unreadActiveMemories: summary.unreadActiveMemories,
+        supersedeChains: summary.supersedeChains,
+        ...(notice === undefined ? {} : { notice }),
+      };
+      return diagnostic;
+    });
+
+    const output = formatDiagnosticReport(report, format, { includeMermaid });
+    return { report, format, output };
   }
   /**
    * Builds a bounded record overview for MCP resource `memory://current/overview`.

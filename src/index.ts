@@ -5,7 +5,7 @@ import { loadConfig, type RexConfig } from "./config/env.js";
 import { installStdioGuard, logger, setLogLevel } from "./core/logger.js";
 import { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
 import { createRexMcpServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
-import type { ExportFormat, ImportMode } from "./types/memory.js";
+import type { ExportFormat, ImportMode, ReportFormat } from "./types/memory.js";
 
 // Immediately protect stdout from accidental non-JSON-RPC console output
 installStdioGuard();
@@ -67,6 +67,11 @@ async function main(): Promise<void> {
 
   if (args.has("--check-integrity")) {
     process.exitCode = await runCheckIntegrity(config, process.argv.slice(2));
+    return;
+  }
+
+  if (args.has("--report")) {
+    process.exitCode = await runReport(config, process.argv.slice(2));
     return;
   }
   const orchestrator = new MemoryPipelineOrchestrator(config);
@@ -380,6 +385,69 @@ async function runCheckIntegrity(config: RexConfig, argv: string[]): Promise<num
   }
 }
 
+async function runReport(config: RexConfig, argv: string[]): Promise<number> {
+  const fail = (message: string): number => {
+    process.stderr.write(`[rex-memory] Report failed: ${message}\n`);
+    return 1;
+  };
+
+  let projectPath: string | undefined;
+  let format: ReportFormat = "markdown";
+  let checkLinks = false;
+  let includeMermaid = false;
+  let outPath: string | undefined;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--report") continue;
+    if (arg === "--project") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--project needs a path.");
+      projectPath = next;
+    } else if (arg === "--format") {
+      const next = argv[++i]?.trim().toLowerCase();
+      if (next !== "markdown" && next !== "json") {
+        return fail("--format must be 'markdown' or 'json'.");
+      }
+      format = next;
+    } else if (arg === "--check-links") {
+      checkLinks = true;
+    } else if (arg === "--mermaid") {
+      includeMermaid = true;
+    } else if (arg === "--out") {
+      const next = argv[++i];
+      if (!next || next.startsWith("--")) return fail("--out needs a file path.");
+      outPath = path.resolve(next);
+    } else {
+      return fail(`Unknown option '${arg}' for --report.`);
+    }
+  }
+
+  const orchestrator = new MemoryPipelineOrchestrator(config);
+  try {
+    const result = await orchestrator.generateReport({
+      projectPath,
+      checkLinks,
+      format,
+      includeMermaid,
+    });
+    if (outPath) {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, result.output, "utf8");
+      process.stderr.write(
+        `[rex-memory] Wrote diagnostic report (${result.format}) for '${result.report.repoId}' to '${outPath}'.\n`
+      );
+    } else {
+      process.stdout.write(result.output);
+    }
+    return 0;
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err));
+  } finally {
+    await orchestrator.shutdown();
+  }
+}
+
 function printHelpToStderr(): void {
   process.stderr.write(
     [
@@ -393,6 +461,7 @@ function printHelpToStderr(): void {
       "  npx rex-memory-mcp --import   Import memories from a JSONL export (--import <file> [--mode merge|replace] [--confirm] [--from-repo <id>|--allow-repo-remap])",
       "  npx rex-memory-mcp --map-repos List DBs & propose legacy->new repo_id mappings (add --from <old_id> --confirm to merge safely)",
       "  npx rex-memory-mcp --check-integrity Run read-only SQLite, FTS5, foreign-key, and orphan integrity check",
+      "  npx rex-memory-mcp --report   Print deterministic read-only diagnostic summary (--project <path>, --check-links, --format markdown|json, --mermaid, --out <file>)",
       "  npx rex-memory-mcp --version  Print version",
       "  npx rex-memory-mcp --help     Show this help message",
       "",

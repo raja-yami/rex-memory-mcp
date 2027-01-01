@@ -14,6 +14,88 @@ export type EmbeddingStatus = "ready" | "pending" | "skipped";
 
 export type EntityType = "file" | "symbol" | "error_code" | "topic";
 
+export type LinkProvenance = "explicit" | "extracted" | "heuristic" | "unknown";
+
+export type ReportFormat = "markdown" | "json";
+
+export interface HotModuleEntry {
+  filePath: string;
+  activeMemoryCount: number;
+  tiers: MemoryTier[];
+}
+
+export interface UnresolvedConflictDiagnostic {
+  id: string;
+  tier: MemoryTier;
+  topicKey: string | null;
+  sourceAuthority: SourceAuthority;
+  updatedAt: string;
+  relatedIds: string[];
+  preview: string;
+}
+
+export interface UnreadMemoryDiagnostic {
+  id: string;
+  tier: MemoryTier;
+  topicKey: string | null;
+  updatedAt: string;
+  tokenCount: number;
+  preview: string;
+}
+
+export interface SupersedeChainDiagnostic {
+  activeId: string;
+  topicKey: string | null;
+  tier: MemoryTier;
+  supersededIds: string[];
+  updatedAt: string;
+}
+
+export interface DiagnosticStorageSummary {
+  latestUpdatedAt: string | null;
+  entityCountsByType: Record<EntityType, number>;
+  provenanceCounts: Record<LinkProvenance, number>;
+  hotModules: HotModuleEntry[];
+  unresolvedConflicts: UnresolvedConflictDiagnostic[];
+  unreadActiveMemories: UnreadMemoryDiagnostic[];
+  supersedeChains: SupersedeChainDiagnostic[];
+}
+
+export interface DiagnosticReport {
+  repoId: string;
+  displayName: string;
+  canonicalRoot: string;
+  dbPath: string;
+  dbSizeBytes: number;
+  schemaVersion: number;
+  migrationPending: boolean;
+  sqliteVecEnabled: boolean;
+  dataVersion: number;
+  latestUpdatedAt: string | null;
+  countsByTier: Record<MemoryTier, number>;
+  supersededCount: number;
+  archivedCount: number;
+  pendingEmbeddingsCount: number;
+  unresolvedConflictsCount: number;
+  embeddingIndex: {
+    configuredMode: "onnx" | "bm25-only";
+    configuredModel: string;
+    configuredDimensions: number;
+    indexStatus: "ok" | "mismatch_dims" | "mismatch_model";
+    indexModel: string;
+    indexDimensions: number;
+  };
+  integrity: IntegrityReport;
+  linkHealth?: LinkHealthReport;
+  entityCountsByType: Record<EntityType, number>;
+  provenanceCounts: Record<LinkProvenance, number>;
+  hotModules: HotModuleEntry[];
+  unresolvedConflicts: UnresolvedConflictDiagnostic[];
+  unreadActiveMemories: UnreadMemoryDiagnostic[];
+  supersedeChains: SupersedeChainDiagnostic[];
+  notice?: string;
+}
+
 export type MemoryEdgeType =
   | "MODIFIES_FILE"
   | "MENTIONS_SYMBOL"

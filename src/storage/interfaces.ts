@@ -1,6 +1,7 @@
 import type {
   ClassifiedMemoryCandidate,
   ConsolidationCandidateCluster,
+  DiagnosticStorageSummary,
   ImportMode,
   IntegrityReport,
   ParsedImportBundle,
@@ -227,6 +228,12 @@ export interface IMemoryStorageAdapter {
    * entity/edge/`superseded_by` references.
    */
   checkIntegrity(): IntegrityReport;
+
+  /**
+   * Returns strictly read-only, deterministic diagnostic summaries (hot modules, conflicts,
+   * unread active memories, supersede chains, entity and provenance counts) without writing.
+   */
+  getDiagnosticSummary(): DiagnosticStorageSummary;
 
   getStats(): StorageStatsSnapshot;
   close(): void;
