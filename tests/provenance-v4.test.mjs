@@ -287,3 +287,16 @@ test("Case-collision files preserve original casing in memories while remaining 
   // Suppress unused import note if DatabaseSync not needed directly
   assert.equal(typeof DatabaseSync, "function");
 });
+
+test("one memory retains both explicit spellings but only one normalized file entity", async (t) => {
+  const { fixture, fact } = await import("./helpers.mjs");
+  const { store, db, run } = await fixture(t);
+  await store(fact("See docs/readme.md for usage.", {
+    file_paths: ["docs/README.md", "docs/Readme.md", "docs/README.md"],
+  }));
+  const row = db.prepare("SELECT file_paths_json FROM memories").get();
+  assert.deepEqual(JSON.parse(row.file_paths_json), ["docs/README.md", "docs/Readme.md"]);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM entities WHERE normalized_name = 'docs/readme.md'").get().n, 1);
+  const status = await run("memory_status", { check_links: true });
+  assert.equal(status.linkHealth.checked, 2);
+});

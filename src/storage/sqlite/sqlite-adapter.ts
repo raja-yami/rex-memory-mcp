@@ -430,9 +430,9 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
           .run(id, vecBytes);
       }
 
-      for (const filePath of candidate.filePaths) {
-        const entityId = this.upsertEntity("file", filePath.toLowerCase());
-        const prov = candidate.linkProvenance?.files[filePath.toLowerCase()] ?? "unknown";
+      for (const filePath of new Set(candidate.filePaths.map((file) => file.toLowerCase()))) {
+        const entityId = this.upsertEntity("file", filePath);
+        const prov = candidate.linkProvenance?.files[filePath] ?? "unknown";
         this.insertMemoryEntity(id, entityId, "MODIFIES_FILE", prov);
       }
       for (const sym of candidate.symbols) {

@@ -182,9 +182,13 @@ export function extractCodeEntities(
     errorCodes: {},
   };
 
+  // Link checks need exact spelling even when both paths share a graph node.
+  const exactFiles = new Set<string>();
   for (const f of explicitFiles) {
     const norm = normalizeRelativeFilePath(f, canonicalRoot);
-    if (norm) recordEntry(files, provenance.files, norm, "explicit", Number.POSITIVE_INFINITY);
+    if (!norm) continue;
+    exactFiles.add(norm);
+    recordEntry(files, provenance.files, norm, "explicit", Number.POSITIVE_INFINITY);
   }
 
   for (const s of explicitSymbols) {
@@ -231,7 +235,7 @@ export function extractCodeEntities(
   }
 
   return {
-    filePaths: [...files.values()],
+    filePaths: [...new Set([...exactFiles, ...files.values()])],
     symbols: [...symbols.values()],
     errorCodes: [...errorCodes.values()],
     provenance,
