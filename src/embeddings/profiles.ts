@@ -11,7 +11,12 @@ export interface EmbeddingProfile {
 const profiles: readonly EmbeddingProfile[] = [
   {
     id: "default", modelId: "Xenova/all-MiniLM-L6-v2", dimensions: 384,
-    queryPrefix: "", documentPrefix: "", approxDownloadMb: 23, languages: ["en"],
+    queryPrefix: "", documentPrefix: "", approxDownloadMb: 24, languages: ["en"],
+  },
+  {
+    id: "multilingual-e5-small", modelId: "Xenova/multilingual-e5-small", dimensions: 384,
+    queryPrefix: "query: ", documentPrefix: "passage: ", approxDownloadMb: 135,
+    languages: ["id", "en", "multilingual"],
   },
 ];
 

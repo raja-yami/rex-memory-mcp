@@ -215,6 +215,7 @@ npm test
 
 | REX_EMBEDDING_PROFILE | Model (q8) | Dimensions | Query / document prefixes | Approx. download |
 |---|---|---:|---|---:|
-| default | Xenova/all-MiniLM-L6-v2 | 384 | none | 23 MB |
+| default | Xenova/all-MiniLM-L6-v2 | 384 | none | 24 MB |
+| multilingual-e5-small | Xenova/multilingual-e5-small | 384 | `query: ` / `passage: ` | 135 MB |
 
 Set REX_OFFLINE_ONLY=1 or true to forbid remote model loads. A missing cache leaves interactive retrieval in BM25-only mode.
