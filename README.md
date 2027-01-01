@@ -1,4 +1,4 @@
-[![M8ven Score](https://m8ven.ai/badge/mcp/raja-yami-rex-memory-mcp-8eekzf?v=7d3b8c088b166d1d1e3454d50164a1a0)](https://m8ven.ai/mcp/raja-yami-rex-memory-mcp-8eekzf?s=readme)
+[![M8ven Verified](https://m8ven.ai/badge/mcp/raja-yami/rex-memory-mcp?variant=verified)](https://m8ven.ai/mcp/raja-yami/rex-memory-mcp?s=readme)
 
 # Rex Memory MCP (`rex-memory-mcp`)
 
