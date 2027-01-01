@@ -54,3 +54,27 @@ test("retrieving a hit with two uncached queries increments access_count twice",
     assert.equal(counter.get().access_count, expected);
   }
 });
+
+test("MCP language guidance follows profile for instructions, tools and fields", async t => {
+  for (const profile of ["default", "multilingual-e5-small"]) {
+    const root = tempRoot(t);
+    const { stderr } = await session({ REX_MEMORY_DIR: root, REX_EMBEDDING_PROFILE: profile }, async ({ client, call }) => {
+      const tools = JSON.stringify((await client.listTools()).tools);
+      for (const text of [client.getInstructions(), tools]) {
+        if (profile === "default") assert.match(text, /technical English/);
+        else {
+          assert.match(text, /Indonesian/);
+          assert.doesNotMatch(text, /technical English|regardless of|English audit|English entry/);
+        }
+      }
+      if (profile !== "default") {
+        const project_path = tempRoot(t);
+        const content = "Simpan hasil build di folder lokal";
+        await call("memory_store", { project_path, entries: [{ content, tier: "semantic" }] });
+        const result = await call("memory_retrieve", { project_path, query: "hasil build" });
+        assert.equal(result.items[0].content, content);
+      }
+    });
+    assert.doesNotMatch(stderr(), /technical English/);
+  }
+});

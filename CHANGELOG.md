@@ -4,6 +4,18 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Optional multilingual-e5-small profile with query and passage prefixes,
+  multilingual MCP guidance, measured memory costs and a mixed ID/EN benchmark.
+- REX_OFFLINE_ONLY for local model loading with interactive BM25 fallback.
+
+### Changed
+
+- MiniLM remains the default. Switching profiles requires --reindex per repo.
+  Unknown profiles, reserved #profile= model IDs and invalid explicit dimensions
+  now stop startup instead of silently using a fallback. SQLite stays at v4.
+
 ## [0.4.1] - 2027-01-01
 
 ### Fixed

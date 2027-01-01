@@ -5,17 +5,18 @@ import { checkSecret } from "./core/secret-guard.js";
 import { RexError } from "./core/trust.js";
 import type { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
 import {
+  languageSchemas,
   MemoryPruneToolSchema,
-  MemoryResolveConflictToolSchema,
-  MemoryRetrieveToolSchema,
   MemoryStatusToolSchema,
-  MemoryStoreToolSchema,
 } from "./types/schemas.js";
 
 export const SERVER_NAME = "rex-memory-mcp";
 export const SERVER_VERSION = "0.4.1";
 
 export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): McpServer {
+  const multilingual = orchestrator.config.embeddingProfile.id === "multilingual-e5-small";
+  const language = multilingual ? "Indonesian, English or mixed language" : "technical English";
+  const { MemoryStoreToolSchema, MemoryRetrieveToolSchema, MemoryResolveConflictToolSchema } = languageSchemas(multilingual);
   const mcpServer = new McpServer(
     {
       name: SERVER_NAME,
@@ -23,7 +24,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     },
     {
       instructions:
-        "Local-first dynamic project memory isolated per repository. Always store facts and query memories in concise technical English (<= 180 tokens per entry) regardless of chat language. Use topic_key on architectural decisions so plan revisions automatically supersede outdated entries.",
+        "Local-first dynamic project memory isolated per repository. Always store facts and query memories in concise " + language + " (<= 180 tokens per entry)" + (multilingual ? "" : " regardless of chat language") + ". Use topic_key on architectural decisions so plan revisions automatically supersede outdated entries.",
     }
   );
 
@@ -55,7 +56,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Store Project Memories",
       description:
-        "Ingest 1-20 structured project memories across 4 layers (working, episodic, semantic, procedural) with automatic deduplication, topic_key superseding, and conflict detection. Write all content in concise technical English.",
+        "Ingest 1-20 structured project memories across 4 layers (working, episodic, semantic, procedural) with automatic deduplication, topic_key superseding, and conflict detection. Write all content in concise " + language + ".",
       inputSchema: MemoryStoreToolSchema,
       annotations: {
         readOnlyHint: false,
@@ -101,7 +102,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Retrieve Relevant Project Memories",
       description:
-        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise technical English. When candidates are omitted (`omittedCount > 0`), the response includes optional `tokensIfAll` estimating the budget needed for all candidates (absent when `omittedCount === 0`). If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
+        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise " + language + ". When candidates are omitted (`omittedCount > 0`), the response includes optional `tokensIfAll` estimating the budget needed for all candidates (absent when `omittedCount === 0`). If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
       inputSchema: MemoryRetrieveToolSchema,
       annotations: {
         readOnlyHint: false,
