@@ -70,7 +70,7 @@ export async function retrieveMemoriesTwoStage(
   // Non-blocking vector query: returns null immediately if ONNX is still loading or disabled.
   // Skipped when the configured model does not match the stored vector index.
   const queryVector = adapter.getEmbeddingIndexState().status === "ok"
-    ? await embeddingProvider.tryEmbedNonBlocking(query.query)
+    ? await embeddingProvider.tryEmbedNonBlocking(query.query, "query")
     : null;
   const retrievalMode: RetrievalResult["retrievalMode"] = queryVector
     ? "hybrid-onnx-bm25"

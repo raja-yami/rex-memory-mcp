@@ -1,3 +1,4 @@
+import { indexIdentity } from "../../embeddings/profiles.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { RexConfig } from "../../config/env.js";
@@ -45,7 +46,7 @@ export class SqliteStoragePool implements IStoragePool {
       repoId: identity.repoId, canonicalRoot: identity.canonicalRoot,
       dbPath: this.databasePath(identity.repoId),
       embeddingDims: this.config.embeddingDims,
-      embeddingModel: this.config.embeddingModel,
+      embeddingModel: indexIdentity(this.config),
       busyTimeoutMs: this.config.sqliteBusyTimeoutMs,
       cacheSizeKib: this.config.sqliteCacheSizeKib,
       readOnly: true,
@@ -75,7 +76,7 @@ export class SqliteStoragePool implements IStoragePool {
         repoId, canonicalRoot,
         dbPath: this.databasePath(repoId),
         embeddingDims: this.config.embeddingDims,
-        embeddingModel: this.config.embeddingModel,
+        embeddingModel: indexIdentity(this.config),
         busyTimeoutMs: this.config.sqliteBusyTimeoutMs,
         cacheSizeKib: this.config.sqliteCacheSizeKib,
         maxBackups: this.config.maxBackups,

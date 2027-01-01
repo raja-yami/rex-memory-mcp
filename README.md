@@ -210,3 +210,11 @@ npm test
 ## License
 
 [MIT](LICENSE).
+
+## Embedding profiles
+
+| REX_EMBEDDING_PROFILE | Model (q8) | Dimensions | Query / document prefixes | Approx. download |
+|---|---|---:|---|---:|
+| default | Xenova/all-MiniLM-L6-v2 | 384 | none | 23 MB |
+
+Set REX_OFFLINE_ONLY=1 or true to forbid remote model loads. A missing cache leaves interactive retrieval in BM25-only mode.

@@ -1,3 +1,4 @@
+import { indexIdentity } from "../embeddings/profiles.js";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -231,7 +232,7 @@ export function exportLegacyRepoToJsonl(
     canonicalRoot: "",
     dbPath,
     embeddingDims: config.embeddingDims,
-    embeddingModel: config.embeddingModel,
+    embeddingModel: indexIdentity(config),
     busyTimeoutMs: config.sqliteBusyTimeoutMs,
     cacheSizeKib: config.sqliteCacheSizeKib,
     readOnly: true,

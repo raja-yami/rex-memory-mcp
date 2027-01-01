@@ -1,3 +1,4 @@
+import { resolveProfile, type EmbeddingProfile } from "../embeddings/profiles.js";
 import os from "node:os";
 import path from "node:path";
 import { AUTHORITY_LEVELS } from "../core/trust.js";
@@ -16,6 +17,8 @@ export interface RexConfig {
   embeddingMode: EmbeddingMode;
   /** HuggingFace ONNX model ID (default: `Xenova/all-MiniLM-L6-v2`, 384 dims). */
   embeddingModel: string;
+  embeddingProfile: EmbeddingProfile;
+  offlineOnly: boolean;
   /** Vector dimensionality matching `embeddingModel` (default: 384). */
   embeddingDims: number;
   /** Milliseconds of inactivity before unloading ONNX pipeline from RAM (default: 5 min). */
@@ -116,6 +119,14 @@ export function parseBooleanFlag(raw: string | undefined): boolean {
 
 export function loadConfig(): RexConfig {
   const dataDir = resolveDefaultDataDir();
+  const embeddingProfile = resolveProfile(process.env.REX_EMBEDDING_PROFILE);
+  const embeddingModel = process.env.REX_EMBEDDING_MODEL?.trim() || embeddingProfile.modelId;
+  if (embeddingModel.includes("#profile=")) throw new Error("Reserved #profile= in REX_EMBEDDING_MODEL");
+  const rawDims = process.env.REX_EMBEDDING_DIMS?.trim();
+  const embeddingDims = rawDims ? Number(rawDims) : embeddingProfile.dimensions;
+  if ((rawDims && !/^\d+$/.test(rawDims)) || !Number.isSafeInteger(embeddingDims) || embeddingDims < 16) {
+    throw new Error("Invalid REX_EMBEDDING_DIMS. Expected an integer >= 16.");
+  }
   const modeRaw = process.env.REX_EMBEDDING_MODE?.trim().toLowerCase();
   const embeddingMode: EmbeddingMode = modeRaw === "bm25-only" ? "bm25-only" : "onnx";
 
@@ -124,8 +135,8 @@ export function loadConfig(): RexConfig {
     reposDir: path.join(dataDir, "repos"),
     modelsDir: path.join(dataDir, "models"),
     embeddingMode,
-    embeddingModel: process.env.REX_EMBEDDING_MODEL?.trim() || "Xenova/all-MiniLM-L6-v2",
-    embeddingDims: parsePositiveInt(process.env.REX_EMBEDDING_DIMS, 384, 16),
+    embeddingProfile, embeddingModel, embeddingDims,
+    offlineOnly: parseBooleanFlag(process.env.REX_OFFLINE_ONLY),
     embeddingIdleTimeoutMs: parsePositiveInt(process.env.REX_EMBEDDING_IDLE_MS, 300_000, 10_000),
     maxActiveRepos: parsePositiveInt(process.env.REX_MAX_ACTIVE_REPOS, 3, 1),
     hotCacheMaxItems: parsePositiveInt(process.env.REX_HOT_CACHE_MAX_ITEMS, 250, 32),

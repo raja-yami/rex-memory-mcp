@@ -103,6 +103,9 @@ export class MemoryPipelineOrchestrator {
     } else {
       this.embeddingProvider = new OnnxLocalEmbeddingProvider({
         modelId: config.embeddingModel,
+        offlineOnly: config.offlineOnly,
+        queryPrefix: config.embeddingProfile.queryPrefix,
+        documentPrefix: config.embeddingProfile.documentPrefix,
         dimensions: config.embeddingDims,
         modelsDir: config.modelsDir,
         idleTimeoutMs: config.embeddingIdleTimeoutMs,

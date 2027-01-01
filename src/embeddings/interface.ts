@@ -23,7 +23,7 @@ export interface IEmbeddingProvider {
    * - If the model is unloaded, triggers background initialization without awaiting download/load
    *   and immediately returns `null` so callers seamlessly serve/index via BM25 fallback.
    */
-  tryEmbedNonBlocking(text: string): Promise<Float32Array | null>;
+  tryEmbedNonBlocking(text: string, role?: "query" | "document"): Promise<Float32Array | null>;
 
   /**
    * Blocking model download + initialization used by `--warmup` CLI and background backfill.
