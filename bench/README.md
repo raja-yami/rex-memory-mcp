@@ -163,3 +163,22 @@ document/query inferences. One run, no DB or MCP traffic. MB is decimal.
 E5 cold download plus warmup took 35.6 s. MiniLM was already cached.
 E5 exceeds the default low-memory footprint. Allow additional headroom for
 long inputs, concurrent processes and SQLite. These figures are not caps.
+
+## Indonesian and English evaluation
+
+Run node bench/mixed.mjs after npm run build with both q8 models cached under
+REX_MEMORY_DIR/models. Set REX_OFFLINE_ONLY=1 for a cache-only run. Use
+--details for per-query results or --record to refresh only baseline.json's
+mixed section after all three runs succeed. The English v3 suite stays separate.
+Mixed v1 has 18 semantic memories, six tune queries and 12 test queries with
+disjoint targets. Each split has equal counts of Indonesian, English and
+code-switched queries. Some targets are written in the other language.
+
+| Mode | Test Recall@5 | Test MRR |
+|---|---:|---:|
+| BM25 | 7/12 | 0.5833 |
+| MiniLM hybrid | 10/12 | 0.7375 |
+| E5 hybrid | 11/12 | 0.8176 |
+
+These are small descriptive samples, not a new CI threshold. A single hit
+changes test recall by 8.3 percentage points. Ranking ties can vary.
