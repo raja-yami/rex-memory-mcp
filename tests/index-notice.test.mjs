@@ -36,7 +36,7 @@ test("memory_retrieve and memory_status carry a notice on mismatch_dims", async 
 
   for (const [name, payload] of Object.entries(result)) {
     assert.equal(typeof payload.notice, "string", `${name} has a notice`);
-    assert.match(payload.notice, /--reindex/);
+    assert.match(payload.notice, /rex-memory-mcp --reindex --project/);
     assert.match(payload.notice, /REX_EMBEDDING_MODEL/);
     assert.match(payload.notice, /REX_EMBEDDING_DIMS/);
     assert.match(payload.notice, /dimensions/i);
@@ -55,7 +55,7 @@ test("memory_retrieve and memory_status carry a notice on mismatch_model", async
 
   for (const [name, payload] of Object.entries(result)) {
     assert.equal(typeof payload.notice, "string", `${name} has a notice`);
-    assert.match(payload.notice, /--reindex/);
+    assert.match(payload.notice, /rex-memory-mcp --reindex --project/);
     assert.match(payload.notice, /model/i);
   }
   assert.equal(result.status.embeddingEngine.indexStatus, "mismatch_model");
@@ -92,4 +92,30 @@ test("The retrieve response stays within max_tokens with the notice, including t
   }
   assert.equal(typeof result[1200].notice, "string", "the default budget keeps the notice");
   assert.equal(typeof result[400].notice, "string");
+});
+
+test("strict offline cache miss becomes visible even for a previously cached query", async t => {
+  const { env, base } = setup(t);
+  await seed(env, base);
+  const cost = await estimator();
+  await session({ ...env, REX_EMBEDDING_MODE: "onnx", REX_OFFLINE_ONLY: "1" }, async ({ call }) => {
+    const request = { ...base, query: "Postgres driver decision", max_tokens: 100 };
+    const before = await call("memory_status", base);
+    assert.equal(before.notice, undefined);
+    await call("memory_retrieve", request);
+    let status;
+    for (let i = 0; i < 100; i++) {
+      status = await call("memory_status", base);
+      if (status.embeddingEngine.runtimeState === "error") break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.equal(status.embeddingEngine.runtimeState, "error");
+    assert.match(status.notice, /REX_OFFLINE_ONLY.*BM25.*--warmup.*online.*cache/i);
+    const found = await call("memory_retrieve", request);
+    assert.equal(found.retrievalMode, "lexical-bm25-graph");
+    assert.match(found.notice, /BM25.*--warmup.*online.*cache/i);
+    assert.ok(cost(found) <= request.max_tokens);
+    const full = await call("memory_retrieve", { ...request, max_tokens: 1200 });
+    assert.ok(full.items.some(item => item.content === "Original Postgres driver decision"));
+  });
 });

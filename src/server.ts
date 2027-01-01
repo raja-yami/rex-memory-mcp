@@ -14,7 +14,11 @@ export const SERVER_NAME = "rex-memory-mcp";
 export const SERVER_VERSION = "0.4.1";
 
 export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): McpServer {
-  const multilingual = orchestrator.config.embeddingProfile.id === "multilingual-e5-small";
+  const multilingual = orchestrator.config.embeddingMode === "onnx"
+    && orchestrator.config.embeddingProfile.id === "multilingual-e5-small";
+  const fallbackGuidance = multilingual
+    ? " If retrieval reports a keyword-only fallback or index mismatch notice, include exact inflected forms or English terms."
+    : "";
   const language = multilingual ? "Indonesian, English or mixed language" : "technical English";
   const { MemoryStoreToolSchema, MemoryRetrieveToolSchema, MemoryResolveConflictToolSchema } = languageSchemas(multilingual);
   const mcpServer = new McpServer(
@@ -24,7 +28,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     },
     {
       instructions:
-        "Local-first dynamic project memory isolated per repository. Always store facts and query memories in concise " + language + " (<= 180 tokens per entry)" + (multilingual ? "" : " regardless of chat language") + ". Use topic_key on architectural decisions so plan revisions automatically supersede outdated entries.",
+        "Local-first dynamic project memory isolated per repository. Always store facts and query memories in concise " + language + " (<= 180 tokens per entry)" + (multilingual ? "" : " regardless of chat language") + ". Use topic_key on architectural decisions so plan revisions automatically supersede outdated entries." + fallbackGuidance,
     }
   );
 
@@ -102,7 +106,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Retrieve Relevant Project Memories",
       description:
-        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise " + language + ". When candidates are omitted (`omittedCount > 0`), the response includes optional `tokensIfAll` estimating the budget needed for all candidates (absent when `omittedCount === 0`). If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it.",
+        "Two-stage hybrid retrieval (vector KNN + BM25 + 1-hop file/symbol graph) isolated to the active repository and strictly bounded by max_tokens. Formulate query in concise " + language + ". When candidates are omitted (`omittedCount > 0`), the response includes optional `tokensIfAll` estimating the budget needed for all candidates (absent when `omittedCount === 0`). If the vector index does not match the configured embedding model, vector search is off and the result carries a `notice` explaining how to fix it. A failed offline model load also carries a notice when the response budget allows." + fallbackGuidance,
       inputSchema: MemoryRetrieveToolSchema,
       annotations: {
         readOnlyHint: false,
@@ -201,7 +205,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     {
       title: "Inspect Repository Memory Status",
       description:
-        "Read-only: never creates, migrates or writes a database. Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state. A repository without a database returns status=not_initialized, and a database still at schema version 2 reports migrationPending. When the vector index does not match the configured embedding model, the result carries a `notice` explaining how to fix it. Pass `check_links: true` for an advisory read-only scan of up to 500 unique active file links (`linkHealth`), or `check_integrity: true` for a read-only SQLite, FTS5, foreign-key, and orphan integrity check (`integrity`).",
+        "Read-only: never creates, migrates or writes a database. Inspect active repository ID, isolated SQLite database stats, counts per memory tier, Hot LRU cache hit rate, unresolved conflict count, and ONNX/BM25 embedding runtime state. A repository without a database returns status=not_initialized, and a database still at schema version 2 reports migrationPending. When the vector index does not match the configured embedding model, the result carries a `notice` explaining how to fix it. Failed offline model loads also carry a notice. Pass `check_links: true` for an advisory read-only scan of up to 500 unique active file links (`linkHealth`), or `check_integrity: true` for a read-only SQLite, FTS5, foreign-key, and orphan integrity check (`integrity`).",
       inputSchema: MemoryStatusToolSchema,
       annotations: {
         readOnlyHint: true,

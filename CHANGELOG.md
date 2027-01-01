@@ -10,6 +10,11 @@ All notable changes to this project are recorded here. The format follows [Keep 
   multilingual MCP guidance, measured memory costs and a mixed ID/EN benchmark.
 - REX_OFFLINE_ONLY for local model loading with interactive BM25 fallback.
 
+### Fixed
+
+- Report offline ONNX load failures in status and budgeted BM25 retrieval notices.
+- Use English guidance in BM25-only mode and show the project flag in mismatch notices.
+
 ### Changed
 
 - MiniLM remains the default. Switching profiles requires --reindex per repo.

@@ -14,6 +14,8 @@ export interface IEmbeddingProvider {
   readonly dimensions: number;
   readonly configuredMode: "onnx" | "bm25-only";
 
+  readonly offlineLoadFailed?: boolean;
+
   getState(): EmbeddingRuntimeState;
   isReady(): boolean;
 

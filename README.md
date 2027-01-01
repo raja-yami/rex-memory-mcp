@@ -67,8 +67,9 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
   decisions worth reusing. Send entries with content and tier. Use working
   for current plans, episodic for bug fixes, semantic for design decisions,
   and procedural for conventions.
-- Use technical English by default. With multilingual-e5-small, Indonesian,
-  English and mixed text are welcome. Keep entries under 180 tokens. Reuse the same
+- Use technical English by default and in bm25-only mode. With ONNX and
+  multilingual-e5-small, use Indonesian, English or mixed text. If retrieval
+  reports keyword fallback or index mismatch, include exact inflected forms or English terms. Keep entries under 180 tokens. Reuse the same
   topic_key when revising a decision. Skip duplicates, secrets and personal data.
 - Leave source_authority at its default (agent_inferred) unless the user stated
   or approved the fact (user_explicit) or you confirmed it in code or tests
@@ -145,7 +146,7 @@ If `--import` rejects an older export, inspect `line N` (counting from 1) in a p
 
 > **Trust options.** `REX_ALLOWED_ROOTS` and `REX_MAX_AUTHORITY` narrow what a client may do. They do not make Rex safe for clients that do not trust each other: the client still sends the authority and picks the project among the allowed roots. They are off by default, so 0.1.x behavior does not change. Details in [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md).
 
-> **Changing the embedding model or dimensions.** Rex records which model and dimension built the vector index of each database. If `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` no longer match, Rex keeps serving BM25 keyword and graph search, stops writing vectors (new memories stay `pending`), deletes nothing, and logs one warning per database. `memory_status` then reports `embeddingEngine.indexStatus` as `mismatch_dims` or `mismatch_model`. Either restore the previous values or rebuild the index with `--reindex` (below). If you used a non-default model on a 0.1.x database, expect this state right after upgrading until you run `--reindex` once (see "Upgrading from 0.1.x" below). The warning goes to `stderr`, which some editor clients do not show. So `memory_retrieve` and `memory_status` also return a `notice` string in that state. It names the cause and the two ways out (`--reindex`, or restoring the previous values). The field is absent when `indexStatus` is `ok`, so normal output is unchanged. In `memory_retrieve` the notice counts toward `max_tokens`. When `max_tokens` is too small for the full text, a shorter notice is used, or none.
+> **Changing the embedding model or dimensions.** Rex records which model and dimension built the vector index of each database. If `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` no longer match, Rex keeps serving BM25 keyword and graph search, stops writing vectors (new memories stay `pending`), deletes nothing, and logs one warning per database. `memory_status` then reports `embeddingEngine.indexStatus` as `mismatch_dims` or `mismatch_model`. Either restore the previous values or rebuild the index with `--reindex` (below). If you used a non-default model on a 0.1.x database, expect this state right after upgrading until you run `--reindex` once (see "Upgrading from 0.1.x" below). The warning goes to `stderr`, which some editor clients do not show. So `memory_retrieve` and `memory_status` also return a `notice` string in that state. It names the cause and the two ways out (`--reindex`, or restoring the previous values). For a mismatch, use `rex-memory-mcp --reindex --project "PROJECT_ROOT"` with the active repository's absolute path in place of `PROJECT_ROOT`. An offline ONNX load failure also adds a notice. In `memory_retrieve` the notice counts toward `max_tokens`. When `max_tokens` is too small for the full text, a shorter notice is used, or none.
 
 ### Rebuilding the vector index (`--reindex`)
 
@@ -240,8 +241,9 @@ settings for each repo and confirm memory_status reports ok. Restore the
 old profile and overrides to use the old index before rebuilding.
 
 For an offline machine, prefill REX_MEMORY_DIR/models with --warmup
-while online or copy a trusted cache. Offline cache misses log a warning
-on background load. Blocking warmup and reindex fail without a usable model.
+while online or copy a trusted cache. Offline ONNX cache misses log a warning on background load and add a
+`notice` to status and to BM25 retrieval when the response budget allows.
+Run `--warmup` online with offline mode off or prepare the local cache. Blocking warmup and reindex fail without a usable model.
 Cached Windows measurements added 88 MiB RSS for MiniLM and 393 MiB for E5.
 Prefer MiniLM or BM25-only on tight memory budgets. See [measurements](bench/README.md).
 

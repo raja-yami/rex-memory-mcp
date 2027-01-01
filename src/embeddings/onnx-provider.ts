@@ -69,6 +69,12 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
   private retryAt = 0;
   private retryDelay = 1000;
 
+  private failedOfflineLoad = false;
+
+  public get offlineLoadFailed(): boolean {
+    return this.failedOfflineLoad;
+  }
+
   private state: EmbeddingRuntimeState = "unloaded";
   private extractor: RawFeaturePipeline | null = null;
   private loadPromise: Promise<RawFeaturePipeline> | null = null;
@@ -160,6 +166,7 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
         }
         this.retryAt = 0;
         this.retryDelay = 1000;
+        this.failedOfflineLoad = false;
         this.extractor = pipe;
         this.state = "ready";
         this.touchIdleTimer();
@@ -177,6 +184,7 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
 
         return pipe;
       } catch (err) {
+        this.failedOfflineLoad = !this.disposed && !!this.options.offlineOnly;
         this.state = this.disposed ? "disabled" : "error";
         this.retryAt = Date.now() + this.retryDelay;
         this.retryDelay = Math.min(60_000, this.retryDelay * 2);
