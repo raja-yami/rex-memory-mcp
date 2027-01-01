@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { logger } from "./core/logger.js";
+import { checkSecret } from "./core/secret-guard.js";
 import { RexError } from "./core/trust.js";
 import type { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
 import {
@@ -65,6 +66,12 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     },
     async (args) => {
       try {
+        if (orchestrator.config.blockSecrets) {
+          for (const [i, entry] of args.entries.entries()) {
+            checkSecret(`entries[${i}].topic`, entry.topic);
+            checkSecret(`entries[${i}].reasoning`, entry.reasoning);
+          }
+        }
         const result = await orchestrator.storeBatch({
           projectPath: args.project_path,
           sessionId: args.session_id,
@@ -99,7 +106,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: false,
         openWorldHint: false,
       },
     },

@@ -47,7 +47,13 @@ with `dry_run: true` goes through the same path. An inspection call can therefor
    writes. Its description says that `dry_run: true` does not write. `memory_status` keeps
    `readOnlyHint: true`, which is now true. `memory_retrieve` was first left unchanged even though
    it increments `access_count`. The User then decided to set `readOnlyHint: false` for it, so every
-   annotation now matches tested behavior. `idempotentHint` for `memory_retrieve` stays `true`.
+   annotation now matches tested behavior. `idempotentHint` for `memory_retrieve` was initially `true`.
+
+### Amendment (v0.4.1)
+
+`memory_retrieve` changes from `idempotentHint: true` to `idempotentHint: false`.
+Each uncached retrieval increments `access_count` on returned memories. A hot-cache hit
+skips that write, so repeated calls can have different effects.
 
 ## Consequences
 

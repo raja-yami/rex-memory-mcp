@@ -267,3 +267,26 @@ test("check_integrity detects SQLite B-tree index page corruption read-only with
   assert.notEqual(status.integrity.sqliteIntegrity.messages[0], "ok");
   assert.equal(sha256(dbPath), corruptHash, "read-only integrity check must not mutate corrupted DB");
 });
+
+test("FTS reconciliation scales to 5000 rows and counts duplicate orphan rows separately", async (t) => {
+  const { fixture } = await import("./helpers.mjs");
+  const { db, run, status } = await fixture(t);
+  db.prepare(`
+    WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 5000)
+    INSERT INTO memories (id, repo_id, tier, status, content, content_hash, token_count,
+      source_authority, created_at, updated_at)
+    SELECT 'mem_' || n, ?, 'semantic', 'active', 'sample ' || n, 'hash' || n, 2,
+      'agent_inferred', datetime('now'), datetime('now') FROM seq
+  `).run(status.repoId);
+  db.exec(`
+    INSERT INTO memories_fts(memory_id, content) SELECT id, content FROM memories WHERE id != 'mem_1';
+    INSERT INTO memories_fts(memory_id, content) VALUES ('mem_bad','a'), ('mem_bad','b'), ('mem_2','wrong');
+  `);
+  const start = performance.now();
+  const { integrity } = await run("memory_status", { check_integrity: true });
+  const elapsed = performance.now() - start;
+  assert.equal(integrity.ftsIndex.missingRows, 1);
+  assert.equal(integrity.ftsIndex.orphanRows, 2);
+  assert.equal(integrity.ftsIndex.contentMismatches, 1);
+  assert.ok(elapsed < 2000, "FTS check exceeded 2 s: " + elapsed);
+});

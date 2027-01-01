@@ -72,7 +72,11 @@ export const MemoryStoreToolSchema = {
     .optional()
     .describe("Optional current coding session identifier."),
   entries: z
-    .array(MemoryEntryInputSchema)
+    .array(MemoryEntryInputSchema.extend({
+      // Accepted in both modes for optional screening. Never persisted.
+      topic: z.string().optional(),
+      reasoning: z.string().optional(),
+    }))
     .min(1)
     .max(20)
     .describe("Batch of 1-20 structured technical English memory entries to ingest atomically."),

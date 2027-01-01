@@ -73,6 +73,7 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
   or approved the fact (user_explicit) or you confirmed it in code or tests
   (verified_code). If memory_store fails with AUTHORITY_EXCEEDS_LIMIT, resend
   the whole batch with source_authority at or below the limit named in the error.
+- On SECRET_DETECTED, remove credentials from the indicated field before retrying. Never echo the value.
 ```
 
 ## Storage and search
@@ -97,7 +98,7 @@ A missing `memories_fts` table is rebuilt on open, whatever schema version the d
 | `memory://current/overview` | Compact JSON snapshot of active procedural rules, semantic architecture facts, and current working focus. |
 | `memory://current/conflicts` | Up to 25 active memories flagged with unresolved conflicts, most recently updated first. |
 
-**Tool annotations.** Clients may use the MCP annotations to decide whether to ask before running a tool. `memory_status` is `readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`. It opens the database read-only, so it creates, migrates and writes nothing; tests compare every file in the repository directory before and after. `memory_prune` is `readOnlyHint: false` because `dry_run: false` archives memories. With `dry_run: true` it uses the same read-only path and writes nothing. `memory_retrieve` is `readOnlyHint: false` because it increments `access_count` on the memories it returns and may create or migrate the database on first use. A client that asks before running tools that are not read-only may prompt on every retrieve call. If you accept that bookkeeping write, approve `memory_retrieve` permanently in your client. `memory_store` and `memory_resolve_conflict` write. None of the tools is annotated `destructiveHint: true`: archived, superseded and invalidated memories keep their text and audit history.
+**Tool annotations.** Clients may use the MCP annotations to decide whether to ask before running a tool. `memory_status` is `readOnlyHint: true`, `idempotentHint: true`, `destructiveHint: false`. It opens the database read-only, so it creates, migrates and writes nothing; tests compare every file in the repository directory before and after. `memory_prune` is `readOnlyHint: false` because `dry_run: false` archives memories. With `dry_run: true` it uses the same read-only path and writes nothing. `memory_retrieve` has `readOnlyHint: false` and `idempotentHint: false` because uncached retrieval increments `access_count` on the memories it returns and may create or migrate the database on first use. A client that asks before running tools that are not read-only may prompt on every retrieve call. If you accept that bookkeeping write, approve `memory_retrieve` permanently in your client. `memory_store` and `memory_resolve_conflict` write. None of the tools is annotated `destructiveHint: true`: archived, superseded and invalidated memories keep their text and audit history.
 
 ---
 
@@ -120,7 +121,24 @@ A missing `memories_fts` table is rebuilt on open, whatever schema version the d
 | `REX_MAX_BACKUPS` | `5` | Maximum automatic pre-migration SQLite backups (`repos/<repo_id>/backups/memory.v<from>-to-v<to>.<timestamp>.bak.db`) retained per repository. |
 | `REX_ALLOWED_ROOTS` | unset (off) | Absolute paths separated by `;` on Windows and `:` elsewhere. When set, a project must be inside one of them, whether it comes from `project_path`, the MCP workspace root, or the working directory. Others fail with `PROJECT_PATH_NOT_ALLOWED`. The check also applies to the Git root of the project, so listing only a subfolder of a repository rejects every call, and the error names that Git root. A relative entry stops the server at start. |
 | `REX_MAX_AUTHORITY` | unset (no limit) | `user_explicit`, `verified_code`, or `agent_inferred`. Highest `source_authority` a `memory_store` entry may carry. One entry above it rejects the whole batch with `AUTHORITY_EXCEEDS_LIMIT` and stores nothing. Any other value stops the server at start. A `memory_resolve_conflict` merge stores its entry as `user_explicit`, capped at this limit. A merge of memories that were stored above the limit is rejected with `AUTHORITY_EXCEEDS_LIMIT` and changes nothing. Use `keep_winner` or `invalidate_all` for those. |
+| `REX_BLOCK_SECRETS` | off | Set to `1` or `true` to reject likely credentials in a store batch, conflict merge or JSONL import before writing. `SECRET_DETECTED` identifies the category and field without exposing the value. |
 | `REX_LOG_LEVEL` | `warn` | `debug`, `info`, `warn`, `error`, or `silent` (always emitted to `stderr`). |
+
+Example MCP environment for a shared project with a single allowed repository and a low authority ceiling:
+
+```json
+{
+  "env": {
+    "REX_ALLOWED_ROOTS": "/srv/projects/example",
+    "REX_MAX_AUTHORITY": "agent_inferred",
+    "REX_BLOCK_SECRETS": "1"
+  }
+}
+```
+
+REX_BLOCK_SECRETS is a **best-effort pattern filter** for known token formats, private key headers, database credentials and literal bearer headers. Passing the filter does not guarantee that text is free of secrets. Remove credentials before submitting text. Existing data and exports are outside this check.
+
+If `--import` rejects an older export, inspect `line N` (counting from 1) in a private copy, remove the credential and retry. The failed import leaves the database unchanged. If restoring the original is necessary and you accept the risk of storing credentials, explicitly set `REX_BLOCK_SECRETS=0` for that import only.
 
 > **Trust options.** `REX_ALLOWED_ROOTS` and `REX_MAX_AUTHORITY` narrow what a client may do. They do not make Rex safe for clients that do not trust each other: the client still sends the authority and picks the project among the allowed roots. They are off by default, so 0.1.x behavior does not change. Details in [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md).
 

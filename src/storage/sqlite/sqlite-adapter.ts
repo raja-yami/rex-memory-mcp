@@ -430,9 +430,9 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
           .run(id, vecBytes);
       }
 
-      for (const filePath of candidate.filePaths) {
-        const entityId = this.upsertEntity("file", filePath.toLowerCase());
-        const prov = candidate.linkProvenance?.files[filePath.toLowerCase()] ?? "unknown";
+      for (const filePath of new Set(candidate.filePaths.map((file) => file.toLowerCase()))) {
+        const entityId = this.upsertEntity("file", filePath);
+        const prov = candidate.linkProvenance?.files[filePath] ?? "unknown";
         this.insertMemoryEntity(id, entityId, "MODIFIES_FILE", prov);
       }
       for (const sym of candidate.symbols) {
@@ -1492,36 +1492,27 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
         if (!this.readOnly) {
           this.db.prepare("INSERT INTO memories_fts(memories_fts) VALUES('integrity-check')").run();
         }
-        const missingRows = Number(
-          this.db
-            .prepare(
-              `SELECT COUNT(*) AS n
-               FROM memories m
-               WHERE m.repo_id = ?
-                 AND NOT EXISTS (SELECT 1 FROM memories_fts f WHERE f.memory_id = m.id)`
-            )
-            .get(this.repoId)?.n ?? 0
-        );
-        const orphanRows = Number(
-          this.db
-            .prepare(
-              `SELECT COUNT(*) AS n
-               FROM memories_fts f
-               WHERE NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = f.memory_id)`
-            )
-            .get()?.n ?? 0
-        );
-        const contentMismatches = Number(
-          this.db
-            .prepare(
-              `SELECT COUNT(*) AS n
-               FROM memories m
-               JOIN memories_fts f ON f.memory_id = m.id
-               WHERE m.repo_id = ?
-                 AND f.content != m.content`
-            )
-            .get(this.repoId)?.n ?? 0
-        );
+        // FTS5 memory_id is UNINDEXED. Scan each table once, preserving row
+        // multiplicity for orphan/mismatch counts and repo scope for missing IDs.
+        const memories = new Map<string, { content: unknown; inRepo: boolean; found: boolean }>();
+        for (const row of this.db.prepare("SELECT id, repo_id, content FROM memories").iterate()) {
+          memories.set(String(row.id), { content: row.content, inRepo: row.repo_id === this.repoId, found: false });
+        }
+        let orphanRows = 0;
+        let contentMismatches = 0;
+        for (const row of this.db.prepare("SELECT memory_id, content FROM memories_fts").iterate()) {
+          const memory = row.memory_id == null ? undefined : memories.get(String(row.memory_id));
+          if (!memory) {
+            orphanRows++;
+          } else if (memory.inRepo) {
+            memory.found = true;
+            if (row.content != null && row.content !== memory.content) contentMismatches++;
+          }
+        }
+        let missingRows = 0;
+        for (const memory of memories.values()) {
+          if (memory.inRepo && !memory.found) missingRows++;
+        }
 
         // Read-only inverted-index block probe across sample documents
         const sampleDocs = this.db

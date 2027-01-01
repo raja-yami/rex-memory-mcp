@@ -1,6 +1,7 @@
 import { AUTHORITY_RANK, type MemoryInputEntry, type SourceAuthority } from "../types/memory.js";
 
 export type RexErrorCode =
+  | "SECRET_DETECTED"
   | "AUTHORITY_EXCEEDS_LIMIT"
   | "PROJECT_PATH_NOT_ALLOWED"
   | "REPO_ID_MISMATCH"

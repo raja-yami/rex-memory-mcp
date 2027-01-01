@@ -119,6 +119,10 @@ Measured in an isolated temporary directory (`10,000` stored memories: `8,500` a
 | `rex-memory-mcp --report --check-links` | 500-path cap, no integrity | 5 | 100.33 ms | – | 108.17 ms | – | 111.8 MB | 20.8 MB | `integrityCheck: "skipped"`; `checked: 500, missing: 440, truncated: true, uncheckedCount: 100` |
 | `rex-memory-mcp --report --check-integrity` | no links | 5 | 81,683.09 ms (~81.7 s) | – | 85,771.97 ms (~85.8 s) | – | 62.9 MB | 24.4 MB | `integrity.ok: true` (bottleneck: O(N²) `checkIntegrity()` FTS `NOT EXISTS` join on unindexed `memory_id`) |
 | `rex-memory-mcp --report --check-links --check-integrity` | 500-path cap | 5 | 74,358.23 ms (~74.4 s) | – | 83,754.38 ms (~83.8 s) | – | 69.5 MB | 28.5 MB | `checked: 500, missing: 440, truncated: true, uncheckedCount: 100` (same `checkIntegrity()` FTS bottleneck) |
+| `--report --check-integrity` (hardening) | no links | 5 | 984.27 ms | 990.25 ms | 1,036.38 ms | – | – | – | All five integrity checks passed |
+| `--report --check-links --check-integrity` (hardening) | 500-path cap | 5 | 835.70 ms | 825.48 ms | 1,033.67 ms | – | – | – | All five passed, 500 paths checked |
+
+Hardening rerun (2027-01-01, Windows, Node 26.14.0): elapsed wall time per fresh CLI process including startup, JSON output, nearest-rank percentiles. Stored 500 batches of 20 via MCP in BM25-only mode with 8,500 cyclic topic keys, 850 paths (400 present) and five hub symbols. Verified 8,500 active, 1,500 superseded and 10,000 FTS rows. The original vector-backed fixture and timing environment differ, so the historical 81.68 s and 74.36 s are reference values. The links group ran second and may benefit from OS caching. The new reconciliation trades memory for speed by keeping IDs and content in a map during the scan.
 
 `REX_ENABLE_2HOP` is retained as **opt-in, off by default** (`bench/baseline.json` continues to guard default `REX_ENABLE_2HOP=false`).
 

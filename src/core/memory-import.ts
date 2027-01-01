@@ -1,3 +1,4 @@
+import { checkSecret } from "./secret-guard.js";
 import { extractCodeEntities } from "./code-extractor.js";
 import { memoryContentHash } from "./content-hash.js";
 import { normalizeRelativeFilePath } from "./repo-resolver.js";
@@ -55,6 +56,11 @@ function isNonEmptySafeString(value: unknown, maxLen: number): value is string {
   );
 }
 
+// Unknown field names may themselves carry sensitive data.
+const importFields = new Set([
+  "content", "topicKey", "topic", "tags", "reasoning", "filePaths", "symbols", "sessionId", "normalizedName",
+]);
+
 function parseSafeStringArray(
   value: unknown,
   fieldName: string,
@@ -86,7 +92,7 @@ function parseSafeStringArray(
  * Parses and validates a JSONL export payload line-by-line before any database write.
  * Collects all line errors with 1-based line numbers so broken inputs never partially mutate storage.
  */
-export function parseAndValidateImportJsonl(rawJsonl: string): ParsedImportBundle {
+export function parseAndValidateImportJsonl(rawJsonl: string, blockSecrets = false): ParsedImportBundle {
   const errors: ImportLineError[] = [];
   const memories: MemoryRecord[] = [];
   const memoryEntities: ExportedMemoryEntityRecord[] = [];
@@ -116,11 +122,17 @@ export function parseAndValidateImportJsonl(rawJsonl: string): ParsedImportBundl
     } catch (err) {
       errors.push({
         line: lineNo,
-        message: `Malformed JSON: ${err instanceof Error ? err.message : String(err)}`,
+        message: blockSecrets ? "Malformed JSON." : `Malformed JSON: ${err instanceof Error ? err.message : String(err)}`,
       });
       continue;
     }
 
+    if (blockSecrets) {
+      for (const [field, value] of Object.entries(obj)) {
+        const label = importFields.has(field) ? field : "import record";
+        checkSecret(`line ${lineNo}: ${label}`, value);
+      }
+    }
     const type = obj.type;
     if (typeof type !== "string") {
       errors.push({ line: lineNo, message: "Missing string 'type' field." });

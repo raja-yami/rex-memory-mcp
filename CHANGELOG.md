@@ -2,6 +2,21 @@
 
 All notable changes to this project are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Entries for released versions come from the git history and the README upgrade notes.
 
+## [Unreleased]
+
+### Fixed
+
+- Mark `memory_retrieve` with `idempotentHint: false` to reflect access counter writes.
+- Preserve distinct explicit path spellings within one memory for case-sensitive link checks while sharing normalized graph entities.
+
+### Changed
+
+- Reconcile SQLite and FTS5 rows in linear passes during integrity checks on schema v4.
+
+### Added
+
+- Opt in with `REX_BLOCK_SECRETS=1` or `true` to reject likely credentials before store, merge or import writes.
+
 ## [0.4.0] - 2027-01-01
 
 ### Phase 3A — Export, import, and storage integrity

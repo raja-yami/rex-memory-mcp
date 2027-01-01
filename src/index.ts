@@ -466,6 +466,7 @@ function printHelpToStderr(): void {
       "  REX_AUTO_PRUNE_INTERVAL       Writes per repo before throttled pruning (default: 25)",
       "  REX_SQLITE_BUSY_TIMEOUT_MS    SQLite busy_timeout for multi-window concurrency (default: 5000)",
       "  REX_ALLOWED_ROOTS             Absolute roots (separated by ';' on Windows, ':' elsewhere) a project must be inside of (default: off)",
+      "  REX_BLOCK_SECRETS             Reject likely credentials before store, merge or import (1 or true, default: off)",
       "  REX_MAX_AUTHORITY             Highest source_authority a payload may carry: user_explicit | verified_code | agent_inferred (default: no limit)",
       "  REX_LOG_LEVEL                 'debug' | 'info' | 'warn' (default) | 'error' | 'silent'",
       "",
