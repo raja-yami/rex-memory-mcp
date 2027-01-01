@@ -73,6 +73,7 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
   or approved the fact (user_explicit) or you confirmed it in code or tests
   (verified_code). If memory_store fails with AUTHORITY_EXCEEDS_LIMIT, resend
   the whole batch with source_authority at or below the limit named in the error.
+- On SECRET_DETECTED, remove credentials from the indicated field before retrying. Never echo the value.
 ```
 
 ## Storage and search
@@ -135,7 +136,9 @@ Example MCP environment for a shared project with a single allowed repository an
 }
 ```
 
-Screening covers known token formats, private key headers, database credentials and literal bearer headers. Remove credentials before submitting text. Existing data and exports are outside this check.
+REX_BLOCK_SECRETS is a **best-effort pattern filter** for known token formats, private key headers, database credentials and literal bearer headers. Passing the filter does not guarantee that text is free of secrets. Remove credentials before submitting text. Existing data and exports are outside this check.
+
+If `--import` rejects an older export, inspect `line N` (counting from 1) in a private copy, remove the credential and retry. The failed import leaves the database unchanged. If restoring the original is necessary and you accept the risk of storing credentials, explicitly set `REX_BLOCK_SECRETS=0` for that import only.
 
 > **Trust options.** `REX_ALLOWED_ROOTS` and `REX_MAX_AUTHORITY` narrow what a client may do. They do not make Rex safe for clients that do not trust each other: the client still sends the authority and picks the project among the allowed roots. They are off by default, so 0.1.x behavior does not change. Details in [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md).
 
