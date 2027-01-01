@@ -81,7 +81,9 @@ This is separation of data, not access control:
 
 - All databases are ordinary files readable by the same OS user.
 - The client chooses the repository (see `project_path`).
-- Memory content is stored and returned as text. Rex does not scan it for secrets. Do not store credentials or personal data in memories.
+- Enable `REX_BLOCK_SECRETS=1` or `true` to reject a whole store batch, merge or JSONL import before database writes. A match raises `SECRET_DETECTED` with a fixed category and field. Errors and logs omit the matched value. Store screening covers content, topic_key, tags, file paths, symbols and session ID. Optional topic and reasoning inputs are screened and discarded. Merge screening covers merged_content and merged_topic_key. Import checks decoded record fields before opening the write adapter.
+- Detection targets PEM private key headers, AWS, GitHub, OpenAI, Anthropic, Slack, Stripe live and Google tokens, database URIs with passwords and long literal bearer headers. Encoded or unfamiliar credentials can pass. Existing records and exports may still contain sensitive text.
+- Memory content is stored and returned as text. Credential screening is off by default. Do not store credentials or personal data in memories.
 - Retrieved memories enter the agent's context. Stored text can contain instructions, so treat it as untrusted data when an agent reads it.
 
 ## Read-path behavior and tool annotations

@@ -1,3 +1,4 @@
+import { checkSecret } from "../core/secret-guard.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { RexConfig } from "../config/env.js";
@@ -121,6 +122,16 @@ export class MemoryPipelineOrchestrator {
     entries: MemoryInputEntry[];
   }): Promise<StoreBatchResult> {
     // Refuse the whole batch before resolving, embedding or writing anything.
+    if (this.config.blockSecrets) {
+      checkSecret("session_id", params.sessionId);
+      for (const entry of params.entries) {
+        checkSecret("content", entry.content);
+        checkSecret("topic_key", entry.topicKey);
+        checkSecret("tags", entry.tags);
+        checkSecret("symbols", entry.symbols);
+        checkSecret("file_paths", entry.filePaths);
+      }
+    }
     assertAuthorityWithinLimit(params.entries, this.config.maxAuthority);
     const identity = this.repoResolver.resolve(params.projectPath);
     this.lastTouchedIdentity = identity;
@@ -219,6 +230,10 @@ export class MemoryPipelineOrchestrator {
     this.lastTouchedIdentity = identity;
     let merge: Parameters<IMemoryStorageAdapter["resolveConflictAtomic"]>[1];
     if (params.resolution === "merge") {
+      if (this.config.blockSecrets) {
+        checkSecret("merged_content", params.mergedContent);
+        checkSecret("merged_topic_key", params.mergedTopicKey);
+      }
       if (!params.mergedContent || params.mergedContent.trim().length < 3) {
         throw new Error("merged_content is required when resolution is 'merge'.");
       }
@@ -394,7 +409,7 @@ export class MemoryPipelineOrchestrator {
       );
     }
     const identity = this.repoResolver.resolve(params.projectPath);
-    const parsed = parseAndValidateImportJsonl(params.jsonlContent);
+    const parsed = parseAndValidateImportJsonl(params.jsonlContent, this.config.blockSecrets);
 
     if (parsed.errors.length > 0) {
       return {
