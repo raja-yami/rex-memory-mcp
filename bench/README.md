@@ -115,8 +115,26 @@ Measured in an isolated temporary directory (`10,000` stored memories: `8,500` a
 | `memory_retrieve` (`sqlite-vec` 384d) | `2-hop OFF` | 100 | 191.29 ms | 190.06 ms | 218.47 ms | 1172.9 | 172.38 MB | 24.98 MB | Exact/vec0 384-dim KNN + BM25 + 1-hop |
 | `memory_retrieve` (`sqlite-vec` 384d) | `2-hop ON` | 100 | 204.85 ms | 197.20 ms | 236.86 ms | 1172.8 | 171.36 MB | 29.57 MB | `+13.6 ms` avg, zero token bloat |
 | `memory_status({ check_links: true })` | 500-stat cap | 30 | 171.29 ms | 168.12 ms | 214.15 ms | – | 171.70 MB | 18.69 MB | `checked: 500, missing: 250, truncated: true, uncheckedCount: 350` |
+| `rex-memory-mcp --report` | default (no links, no integrity) | 5 | 57.29 ms | – | 64.58 ms | – | 95.5 MB | 28.4 MB | `integrityCheck: "skipped"` (opt-in `--check-integrity`) |
+| `rex-memory-mcp --report --check-links` | 500-path cap, no integrity | 5 | 100.33 ms | – | 108.17 ms | – | 111.8 MB | 20.8 MB | `integrityCheck: "skipped"`; `checked: 500, missing: 440, truncated: true, uncheckedCount: 100` |
+| `rex-memory-mcp --report --check-integrity` | no links | 5 | 81,683.09 ms (~81.7 s) | – | 85,771.97 ms (~85.8 s) | – | 62.9 MB | 24.4 MB | `integrity.ok: true` (bottleneck: O(N²) `checkIntegrity()` FTS `NOT EXISTS` join on unindexed `memory_id`) |
+| `rex-memory-mcp --report --check-links --check-integrity` | 500-path cap | 5 | 74,358.23 ms (~74.4 s) | – | 83,754.38 ms (~83.8 s) | – | 69.5 MB | 28.5 MB | `checked: 500, missing: 440, truncated: true, uncheckedCount: 100` (same `checkIntegrity()` FTS bottleneck) |
 
 `REX_ENABLE_2HOP` is retained as **opt-in, off by default** (`bench/baseline.json` continues to guard default `REX_ENABLE_2HOP=false`).
+
+## Task 3.7 Hygiene & Case-Collision Evaluation (Schema v4)
+
+Post-`3.7` `code-extractor.ts` noise filtering evaluated on `corpusVersion: 3` (pre-`3.7` `bench/baseline.json` is kept intact for regression checking and `tests/bench-regression.test.mjs`):
+
+| Metric (99 active memories) | Pre-3.7 Baseline | Post-3.7 | Change | Target |
+|---|---:|---:|---:|---:|
+| `autoExtractedSymbolsPerMemory` | `0.2020` (`20`) | `0.1010` (`10`) | **`-50.0%`** | `>= 40%` drop |
+| `knownNoiseSymbolsPerMemory` | `0.0808` (`8`) | `0.0000` (`0`) | **`-100.0%`** | `>= 40%` drop |
+| `bm25-only` `test` `recall@5` / `MRR` | `0.8974` / `0.8483` | `0.8974` / `0.8462` | `0.0%` / `-0.25%` | no regression |
+| `hybrid` `test` `recall@5` / `MRR` | `0.8974` / `0.8718` | `0.8974` / `0.8718` | `0.0%` / `0.0%` | no regression |
+| `case_collision` (`q75`–`q78`, `bm25-only` & `hybrid`) | `R@1 = 1.0000` | `R@1 = 1.0000` | `0.0%` | evaluate before locking v4 |
+
+**Normalization Decision (ADR 0004 #7):** SQLite schema v4 keeps `entities.normalized_name` lowercased (preserving deterministic entity hashes and cross-OS/case-insensitive recall) while keeping original file/symbol casing in `memories.file_paths_json` and `symbols_json` (used by `check_links`). Intra-memory case collisions are deduplicated preferring `explicit > extracted > heuristic`. Ecosystem proper nouns (`GraphQL`, `SQLite`, `OpenAI`, etc.) and generic prose compounds are filtered only from unbackticked heuristic extraction; backticked code references remain `extracted` (excluding paths and file extensions).
 
 ## Adding New Cases
 

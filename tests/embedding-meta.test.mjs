@@ -28,7 +28,7 @@ test("A new database records model, dimensions and schema version in rex_meta", 
   });
   assert.equal(vecDimensions(status.dbPath), 512);
   const db = readOnly(status.dbPath);
-  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 3);
+  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 4);
   db.close();
 });
 
@@ -45,12 +45,20 @@ test("Migration from a v0.1.1 database (384) adds metadata, keeps every existing
   assert.ok(first.result.items.some((item) => item.content.includes("node:sqlite")), "existing memories stay searchable");
 
   const afterFirst = snapshotAll(dbPath);
-  assert.equal(afterFirst.userVersion, 3);
+  assert.equal(afterFirst.userVersion, 4);
   assert.deepEqual(metaRows(dbPath), {
     embedding_dims: "384", embedding_model_id: DEFAULT_MODEL, embedding_schema_version: "1",
   });
   const oldNames = new Set(before.objects.map((o) => o.name));
   for (const object of before.objects) {
+    if (object.name === "memory_entities") {
+      assert.match(
+        String(afterFirst.objects.find((o) => o.name === "memory_entities")?.sql ?? ""),
+        /provenance/i,
+        "memory_entities adds provenance column"
+      );
+      continue;
+    }
     assert.deepEqual(afterFirst.objects.find((o) => o.name === object.name), object, `object ${object.name} is unchanged`);
   }
   const added = afterFirst.objects.filter((o) => !oldNames.has(o.name)).map((o) => o.name)
@@ -59,9 +67,14 @@ test("Migration from a v0.1.1 database (384) adds metadata, keeps every existing
   const stripCounters = (rows) => rows.map(({ access_count, ...rest }) => rest);
   assert.deepEqual(stripCounters(afterFirst.tables.memories), stripCounters(before.tables.memories),
     "memory rows are unchanged apart from access counters");
-  for (const name of ["memory_edges", "memory_audit_log", "entities", "memory_entities", "fts", "vec"]) {
+  for (const name of ["memory_edges", "memory_audit_log", "entities", "fts", "vec"]) {
     assert.deepEqual(afterFirst.tables[name], before.tables[name], `${name} is unchanged`);
   }
+  assert.deepEqual(
+    afterFirst.tables.memory_entities,
+    before.tables.memory_entities.map((r) => ({ ...r, provenance: "unknown" })),
+    "existing memory_entities rows default provenance to unknown"
+  );
 
   // A second open must not change anything.
   await session(env, ({ call }) => call("memory_status", { project_path: project }));

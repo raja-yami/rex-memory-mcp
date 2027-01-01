@@ -35,7 +35,7 @@ test("Pre-migration backup automatically snapshots legacy DB before schema migra
 
   const backupFiles = fs.readdirSync(backupsDir).sort();
   assert.equal(backupFiles.length, 1);
-  assert.match(backupFiles[0], /^memory\.v2-to-v3\.\d{8}T\d{9}Z(?:-[a-z0-9]+)?\.bak\.db$/);
+  assert.match(backupFiles[0], /^memory\.v2-to-v4\.\d{8}T\d{9}Z(?:-[a-z0-9]+)?\.bak\.db$/);
 
   const backupPath = path.join(backupsDir, backupFiles[0]);
   const backupSnap = snapshotCopy(t, backupPath);
@@ -43,7 +43,7 @@ test("Pre-migration backup automatically snapshots legacy DB before schema migra
   assert.deepEqual(backupSnap, beforeSnap, "backup contains exact pre-migration rows, FTS, and vectors");
 
   const migratedSnap = snapshotCopy(t, dbPath);
-  assert.equal(migratedSnap.userVersion, 3, "live database migrated to user_version 3");
+  assert.equal(migratedSnap.userVersion, 4, "live database migrated to user_version 4");
 
   // 3. Reopening the migrated v3 DB creates NO duplicate backup
   await session({ REX_MEMORY_DIR: dataDir }, ({ call }) => openDatabase(call, project));
@@ -91,7 +91,7 @@ test("Pre-migration backup enforces REX_MAX_BACKUPS retention while leaving unre
   assert.equal(bakOnly.includes("memory.v1-to-v2.20260101T000000002Z.bak.db"), false);
   assert.equal(bakOnly.includes("memory.v1-to-v2.20260101T000000003Z.bak.db"), true);
   assert.equal(bakOnly.includes("memory.v1-to-v2.20260101T000000004Z.bak.db"), true);
-  assert.equal(bakOnly.some((f) => f.startsWith("memory.v2-to-v3.")), true);
+  assert.equal(bakOnly.some((f) => f.startsWith("memory.v2-to-v4.")), true);
   assert.equal(remaining.includes("README.keep.txt"), true);
 });
 

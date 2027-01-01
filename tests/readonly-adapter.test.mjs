@@ -133,7 +133,7 @@ test("A read-only open of a schema 3 database changes nothing and sees no migrat
     adapter.close();
   }
 
-  assert.deepEqual(seen.schema, { schemaVersion: 3, migrationPending: false });
+  assert.deepEqual(seen.schema, { schemaVersion: 4, migrationPending: false });
   assert.equal(seen.stats.countsByTier.semantic, 1);
   assert.equal(seen.index.status, "ok");
   assert.deepEqual(directoryState(dir), before);

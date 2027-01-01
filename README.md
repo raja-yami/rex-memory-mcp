@@ -154,11 +154,20 @@ node dist/index.js --map-repos --project /path/to/moved-repo --from <old_repo_id
 
 # Read-only SQLite, FTS5, foreign-key, and orphan integrity check
 node dist/index.js --check-integrity --project /path/to/repo
+
+# Deterministic read-only diagnostic report (stdout only; redirect output if you want a file)
+# Markdown is the default; includes an unredacted-preview privacy warning.
+# --check-links and --check-integrity are opt-in (skipped unless passed).
+node dist/index.js --report --project /path/to/repo --check-links --mermaid
+node dist/index.js --report --project /path/to/repo --check-integrity
+node dist/index.js --report --project /path/to/repo --check-links --check-integrity --format json
 ```
+
+> **Entity case-sensitivity.** Entity graph matching is case-insensitive (`entities.normalized_name` is stored lowercased), while original file and symbol casing is preserved in `memories.file_paths_json` and `symbols_json` (used by `check_links`).
 
 ### Restoring from a backup
 
-Automatic backups (pre-migration `memory.v<from>-to-v<to>.<timestamp>.bak.db` and pre-replace `memory.pre-replace.<timestamp>.bak.db`) are stored under `<REX_MEMORY_DIR>/repos/<repo_id>/backups/`.
+Automatic backups (pre-migration `memory.v<from>-to-v<to>.<timestamp>.bak.db`, including `v3 -> v4` link provenance migration, and pre-replace `memory.pre-replace.<timestamp>.bak.db`) are stored under `<REX_MEMORY_DIR>/repos/<repo_id>/backups/`.
 
 1. **Stop** any running Rex MCP server or editor client using that repository database.
 2. Copy the current `memory.db` aside (if you want to keep it), remove any leftover `memory.db-wal` and `memory.db-shm` files, and copy the chosen `.bak.db` file to `<REX_MEMORY_DIR>/repos/<repo_id>/memory.db`.
