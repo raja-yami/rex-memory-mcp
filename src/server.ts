@@ -99,7 +99,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        idempotentHint: true,
+        idempotentHint: false,
         openWorldHint: false,
       },
     },
