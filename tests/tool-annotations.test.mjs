@@ -54,3 +54,35 @@ test("retrieving a hit with two uncached queries increments access_count twice",
     assert.equal(counter.get().access_count, expected);
   }
 });
+
+test("MCP language guidance follows profile for instructions, tools and fields", async t => {
+  for (const [profile, mode, multilingual] of [
+    ["default", "bm25-only", false],
+    ["multilingual-e5-small", "bm25-only", false],
+    ["multilingual-e5-small", "onnx", true],
+  ]) {
+    const root = tempRoot(t);
+    const { stderr } = await session({ REX_MEMORY_DIR: root, REX_EMBEDDING_PROFILE: profile, REX_EMBEDDING_MODE: mode, REX_OFFLINE_ONLY: "1" }, async ({ client, call }) => {
+      const tools = JSON.stringify((await client.listTools()).tools);
+      for (const text of [client.getInstructions(), tools]) {
+        if (!multilingual) {
+          assert.match(text, /technical English/);
+          assert.doesNotMatch(text, /Indonesian/);
+        }
+        else {
+          assert.match(text, /Indonesian, English or mixed/);
+          assert.match(text, /exact inflected forms or English terms/);
+          assert.doesNotMatch(text, /technical English|regardless of|English audit|English entry/);
+        }
+      }
+      if (multilingual) {
+        const project_path = tempRoot(t);
+        const content = "Simpan hasil build di folder lokal";
+        await call("memory_store", { project_path, entries: [{ content, tier: "semantic" }] });
+        const result = await call("memory_retrieve", { project_path, query: "hasil build" });
+        assert.equal(result.items[0].content, content);
+      }
+    });
+    assert.doesNotMatch(stderr(), /technical English/);
+  }
+});

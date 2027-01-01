@@ -63,24 +63,30 @@ export const MemoryEntryInputSchema = z.object({
     .describe("Optional time-to-live in hours (defaults applied automatically per tier if omitted)."),
 });
 
-export const MemoryStoreToolSchema = {
-  project_path: ProjectPath
-    .optional()
-    .describe("Absolute path to the active project/repository root for strict memory isolation."),
-  session_id: SafeText
-    .max(120)
-    .optional()
-    .describe("Optional current coding session identifier."),
-  entries: z
-    .array(MemoryEntryInputSchema.extend({
-      // Accepted in both modes for optional screening. Never persisted.
-      topic: z.string().optional(),
-      reasoning: z.string().optional(),
-    }))
-    .min(1)
-    .max(20)
-    .describe("Batch of 1-20 structured technical English memory entries to ingest atomically."),
-};
+function storeSchema(entry: typeof MemoryEntryInputSchema, batchDescription: string) {
+  return {
+    project_path: ProjectPath
+      .optional()
+      .describe("Absolute path to the active project/repository root for strict memory isolation."),
+    session_id: SafeText
+      .max(120)
+      .optional()
+      .describe("Optional current coding session identifier."),
+    entries: z
+      .array(entry.extend({
+        // Accepted in both modes for optional screening. Never persisted.
+        topic: z.string().optional(),
+        reasoning: z.string().optional(),
+      }))
+      .min(1)
+      .max(20)
+      .describe(batchDescription),
+  };
+}
+
+export const MemoryStoreToolSchema = storeSchema(
+  MemoryEntryInputSchema, "Batch of 1-20 structured technical English memory entries to ingest atomically."
+);
 
 export const MemoryRetrieveToolSchema = {
   query: SafeText.trim()
@@ -189,3 +195,26 @@ export const MemoryStatusToolSchema = {
       "Opt-in read-only database integrity check (default: false). Validates SQLite B-tree integrity_check, foreign keys, FTS5 row/content sync, and orphan entity/edge/superseded_by links, adding integrity { ok, sqliteIntegrity, foreignKeys, ftsIndex, orphans }."
     ),
 };
+
+export function languageSchemas(multilingual: boolean) {
+  if (!multilingual) return { MemoryStoreToolSchema, MemoryRetrieveToolSchema, MemoryResolveConflictToolSchema };
+  const entry = MemoryEntryInputSchema.shape;
+  const conflict = MemoryResolveConflictToolSchema;
+  return {
+    MemoryStoreToolSchema: storeSchema(MemoryEntryInputSchema.extend({
+      content: entry.content.describe("Concise fact in Indonesian, English or mixed language (target <= 180 tokens)."),
+      tags: entry.tags.describe("Short classification tags."),
+      topic_key: entry.topic_key.describe("Canonical lowercase dot-key, e.g. db.driver. Reuse it to supersede outdated plans."),
+    }), "Batch of 1-20 project memories to ingest atomically."),
+    MemoryRetrieveToolSchema: {
+      ...MemoryRetrieveToolSchema,
+      query: MemoryRetrieveToolSchema.query.describe("Concise search in Indonesian, English or mixed language."),
+    },
+    MemoryResolveConflictToolSchema: {
+      ...conflict,
+      resolution: conflict.resolution.describe("Keep winning_id, merge into a new entry, or invalidate all listed IDs."),
+      merged_content: conflict.merged_content.describe("Required for merge. Reconciled fact in Indonesian, English or mixed language (<= 180 tokens)."),
+      reason: conflict.reason.describe("Brief audit note explaining the change."),
+    },
+  };
+}

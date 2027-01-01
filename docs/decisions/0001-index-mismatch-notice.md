@@ -12,10 +12,11 @@ calls `memory_retrieve` never sees it.
 ## Decision
 
 - `memory_retrieve` and `memory_status` get an optional string field `notice`.
-- It is present only when `indexStatus` is `mismatch_dims` or `mismatch_model`. When the status is
-  `ok`, the JSON output has no `notice` key and is byte-for-byte what it was before.
-- The text names the cause and the two ways out: `rex-memory-mcp --reindex`, or restoring the
-  previous `REX_EMBEDDING_MODEL` and `REX_EMBEDDING_DIMS`.
+- Show a notice for an index mismatch or a failed ONNX load in strict offline mode.
+  An offline failure clears when the model loads successfully.
+- For a mismatch, use `rex-memory-mcp --reindex --project "PROJECT_ROOT"` with the active
+  repository root, or restore the previous profile, model and dimensions. For an offline
+  failure, prepare the local cache or run `--warmup` online with offline mode off.
 - In `memory_retrieve`, `notice` is part of the response envelope that the token budget reserves
   before any item is packed. Metadata trimming only touches `filePaths` and `symbols` of items, so
   the notice is never cut.
@@ -27,4 +28,5 @@ calls `memory_retrieve` never sees it.
 
 - Output contract grows by one optional field. Clients that ignore unknown fields are unaffected.
 - A cached retrieval result carries the notice. Reindexing invalidates the repository cache, so the
-  notice does not outlive the mismatch inside one process.
+  notice does not outlive the mismatch inside one process. During an offline load failure,
+  bypass cached responses so retrieval can retry the model load and report the current state.

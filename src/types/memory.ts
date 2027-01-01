@@ -521,6 +521,8 @@ export interface RepoStatusReport {
 
 /** `memory_status` for a repository that has no database yet. Nothing is created. */
 export interface NotInitializedStatusReport {
+  /** Optional explanation of an offline model load failure. */
+  notice?: string;
   status: "not_initialized";
   repoId: string;
   canonicalRoot: string;

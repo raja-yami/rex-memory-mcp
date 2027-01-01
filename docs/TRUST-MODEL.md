@@ -1,6 +1,17 @@
 # Rex Memory MCP trust model
 
-Status: describes v0.1.1 behavior plus the Phase 1B and 1C options, derived from `src/core/repo-resolver.ts`, `src/core/trust.ts`, `src/types/schemas.ts`, and `src/pipeline/stage3-conflict.ts`. Items marked "Planned" are not implemented.
+Status: describes v0.5.0 behavior (unreleased), derived from `src/core/repo-resolver.ts`, `src/core/trust.ts`, `src/types/schemas.ts`, and `src/pipeline/stage3-conflict.ts`. Items marked "Planned" are not implemented.
+
+## Model files and language
+
+The default MiniLM profile recommends English. Opt-in multilingual-e5-small
+accepts Indonesian, English and mixed text with the same trust and secret
+checks. REX_BLOCK_SECRETS remains off by default. Inference runs locally,
+but initial model loads may contact Hugging Face. REX_OFFLINE_ONLY=1 or true
+disables remote loading and requests local files only. Trust the model cache
+and restrict write access. Missing files leave interactive search lexical,
+while --warmup and --reindex require a working model. Profile changes require
+--reindex even at equal dimensions because input prefixes affect vectors.
 
 ## Assumption: one trusted local client
 

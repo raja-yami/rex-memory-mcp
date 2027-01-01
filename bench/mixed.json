@@ -1,0 +1,317 @@
+{
+  "corpusVersion": 1,
+  "workspaceFiles": [
+    "src/app.ts"
+  ],
+  "knownNoiseTerms": [],
+  "memories": [
+    {
+      "key": "queue",
+      "content": "Pekerjaan antrean dicoba ulang tiga kali saat gagal.",
+      "tier": "semantic"
+    },
+    {
+      "key": "port",
+      "content": "Development server listens on port 8080.",
+      "tier": "semantic"
+    },
+    {
+      "key": "theme",
+      "content": "Pilihan tema gelap disimpan di browser.",
+      "tier": "semantic"
+    },
+    {
+      "key": "pdf",
+      "content": "PDF exports use a separate rendering worker.",
+      "tier": "semantic"
+    },
+    {
+      "key": "images",
+      "content": "Gambar diubah menjadi WebP sebelum unggah.",
+      "tier": "semantic"
+    },
+    {
+      "key": "errors",
+      "content": "The gateway returns 429 when requests exceed quota.",
+      "tier": "semantic"
+    },
+    {
+      "key": "storage",
+      "content": "Penyimpanan arsip memakai volume terenkripsi.",
+      "tier": "semantic"
+    },
+    {
+      "key": "billing",
+      "content": "Invoices are generated on the last working day of each month.",
+      "tier": "semantic"
+    },
+    {
+      "key": "backup",
+      "content": "Cadangan basis data dikirim ke wilayah kedua setiap malam.",
+      "tier": "semantic"
+    },
+    {
+      "key": "logout",
+      "content": "Signing out revokes all refresh tokens.",
+      "tier": "semantic"
+    },
+    {
+      "key": "docs",
+      "content": "Panduan pemasangan ada di direktori manual.",
+      "tier": "semantic"
+    },
+    {
+      "key": "email",
+      "content": "Verification emails expire after thirty minutes.",
+      "tier": "semantic"
+    },
+    {
+      "key": "search",
+      "content": "Pencarian produk mengabaikan huruf besar dan kecil.",
+      "tier": "semantic"
+    },
+    {
+      "key": "session",
+      "content": "Idle sessions close after fifteen minutes.",
+      "tier": "semantic"
+    },
+    {
+      "key": "cache",
+      "content": "Gunakan Redis untuk cache hasil pencarian selama lima menit.",
+      "tier": "semantic"
+    },
+    {
+      "key": "deploy",
+      "content": "Deployments require a green integration suite.",
+      "tier": "semantic"
+    },
+    {
+      "key": "audio",
+      "content": "Berkas suara dikonversi ke MP3 sebelum publikasi.",
+      "tier": "semantic"
+    },
+    {
+      "key": "logs",
+      "content": "Request tracing uses a correlation identifier across services.",
+      "tier": "semantic"
+    }
+  ],
+  "queries": [
+    {
+      "id": "mixed-queue",
+      "split": "tune",
+      "language": "id",
+      "category": "general",
+      "request": {
+        "query": "Berapa kali percobaan ulang antrean?"
+      },
+      "expectedKeys": [
+        "queue"
+      ]
+    },
+    {
+      "id": "mixed-port",
+      "split": "tune",
+      "language": "en",
+      "category": "general",
+      "request": {
+        "query": "Which port serves local development?"
+      },
+      "expectedKeys": [
+        "port"
+      ]
+    },
+    {
+      "id": "mixed-theme",
+      "split": "tune",
+      "language": "mixed",
+      "category": "general",
+      "request": {
+        "query": "Dark mode preference disimpan di mana?"
+      },
+      "expectedKeys": [
+        "theme"
+      ]
+    },
+    {
+      "id": "mixed-pdf",
+      "split": "tune",
+      "language": "id",
+      "category": "general",
+      "request": {
+        "query": "Bagaimana laporan cetak dibuat?"
+      },
+      "expectedKeys": [
+        "pdf"
+      ]
+    },
+    {
+      "id": "mixed-images",
+      "split": "tune",
+      "language": "en",
+      "category": "general",
+      "request": {
+        "query": "What format is used for uploaded pictures?"
+      },
+      "expectedKeys": [
+        "images"
+      ]
+    },
+    {
+      "id": "mixed-errors",
+      "split": "tune",
+      "language": "mixed",
+      "category": "general",
+      "request": {
+        "query": "Kalau kena rate limit dapat status apa?"
+      },
+      "expectedKeys": [
+        "errors"
+      ]
+    },
+    {
+      "id": "mixed-storage",
+      "split": "test",
+      "language": "id",
+      "category": "general",
+      "request": {
+        "query": "Di mana arsip tersimpan?"
+      },
+      "expectedKeys": [
+        "storage"
+      ]
+    },
+    {
+      "id": "mixed-billing",
+      "split": "test",
+      "language": "id",
+      "category": "general",
+      "request": {
+        "query": "Kapan tagihan pelanggan dibuat?"
+      },
+      "expectedKeys": [
+        "billing"
+      ]
+    },
+    {
+      "id": "mixed-backup",
+      "split": "test",
+      "language": "id",
+      "category": "general",
+      "request": {
+        "query": "Ke mana cadangan basis data dikirim?"
+      },
+      "expectedKeys": [
+        "backup"
+      ]
+    },
+    {
+      "id": "mixed-logout",
+      "split": "test",
+      "language": "id",
+      "category": "general",
+      "request": {
+        "query": "Apa yang terjadi saat pengguna keluar?"
+      },
+      "expectedKeys": [
+        "logout"
+      ]
+    },
+    {
+      "id": "mixed-docs",
+      "split": "test",
+      "language": "en",
+      "category": "general",
+      "request": {
+        "query": "Where are installation instructions kept?"
+      },
+      "expectedKeys": [
+        "docs"
+      ]
+    },
+    {
+      "id": "mixed-email",
+      "split": "test",
+      "language": "en",
+      "category": "general",
+      "request": {
+        "query": "How long is email verification valid?"
+      },
+      "expectedKeys": [
+        "email"
+      ]
+    },
+    {
+      "id": "mixed-search",
+      "split": "test",
+      "language": "en",
+      "category": "general",
+      "request": {
+        "query": "Is product lookup case sensitive?"
+      },
+      "expectedKeys": [
+        "search"
+      ]
+    },
+    {
+      "id": "mixed-session",
+      "split": "test",
+      "language": "en",
+      "category": "general",
+      "request": {
+        "query": "When do inactive sessions end?"
+      },
+      "expectedKeys": [
+        "session"
+      ]
+    },
+    {
+      "id": "mixed-cache",
+      "split": "test",
+      "language": "mixed",
+      "category": "general",
+      "request": {
+        "query": "Berapa TTL search cache di Redis?"
+      },
+      "expectedKeys": [
+        "cache"
+      ]
+    },
+    {
+      "id": "mixed-deploy",
+      "split": "test",
+      "language": "mixed",
+      "category": "general",
+      "request": {
+        "query": "Syarat deploy ke production apa?"
+      },
+      "expectedKeys": [
+        "deploy"
+      ]
+    },
+    {
+      "id": "mixed-audio",
+      "split": "test",
+      "language": "mixed",
+      "category": "general",
+      "request": {
+        "query": "Output format audio setelah convert apa?"
+      },
+      "expectedKeys": [
+        "audio"
+      ]
+    },
+    {
+      "id": "mixed-logs",
+      "split": "test",
+      "language": "mixed",
+      "category": "general",
+      "request": {
+        "query": "Cara melacak request lintas service gimana?"
+      },
+      "expectedKeys": [
+        "logs"
+      ]
+    }
+  ]
+}

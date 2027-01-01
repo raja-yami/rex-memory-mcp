@@ -147,3 +147,38 @@ Post-`3.7` `code-extractor.ts` noise filtering evaluated on `corpusVersion: 3` (
 3. Optionally add a `conflictResolutions` entry (`keep_winner` or `merge` with `resultKey`).
 4. Append a query to `queries` with a unique `id`, `split` (`"tune"` or `"test"`), `category`, optional `difficulty` (`"standard"` or `"hard"`) and `hardPattern` (`"paraphrase"`, `"distractor"`, `"two_hop"`, or `"case_collision"` when `difficulty` is `"hard"`), `request`, `expectedKeys`, and optional `forbiddenKeys`.
 5. Run `npm run bench -- --mode bm25-only` and `npm test` to validate corpus integrity.
+
+## Cached ONNX profiles (2027-01-01)
+
+Windows x64, Node 26.14.0, Transformers.js 4.3.2. Run node bench/profile.mjs once
+per REX_EMBEDDING_PROFILE in a fresh process after --warmup. Cache only.
+RSS measured before dynamic runtime import and after 20 alternating short
+document/query inferences. One run, no DB or MCP traffic. MB is decimal.
+
+| q8 profile | Cache MB | RSS start / end MiB | Added MiB | Load + first ms | Mean next 20 ms |
+|---|---:|---:|---:|---:|---:|
+| default | 23.7 | 78.8 / 167.2 | 88.4 | 584 | 4.48 |
+| multilingual-e5-small | 135.4 | 80.6 / 473.6 | 393.0 | 1434 | 5.29 |
+
+E5 cold download plus warmup took 35.6 s. MiniLM was already cached.
+E5 exceeds the default low-memory footprint. Allow additional headroom for
+long inputs, concurrent processes and SQLite. These figures are not caps.
+
+## Indonesian and English evaluation
+
+Run node bench/mixed.mjs after npm run build with both q8 models cached under
+REX_MEMORY_DIR/models. Set REX_OFFLINE_ONLY=1 for a cache-only run. Use
+--details for per-query results or --record to refresh only baseline.json's
+mixed section after all three runs succeed. The English v3 suite stays separate.
+Mixed v1 has 18 semantic memories, six tune queries and 12 test queries with
+disjoint targets. Each split has equal counts of Indonesian, English and
+code-switched queries. Some targets are written in the other language.
+
+| Mode | Test Recall@5 | Test MRR |
+|---|---:|---:|
+| BM25 | 7/12 | 0.5833 |
+| MiniLM hybrid | 10/12 | 0.7375 |
+| E5 hybrid | 11/12 | 0.8176 |
+
+These are small descriptive samples, not a new CI threshold. A single hit
+changes test recall by 8.3 percentage points. Ranking ties can vary.

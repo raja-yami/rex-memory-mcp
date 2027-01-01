@@ -20,7 +20,7 @@ interface TransformersModuleContract {
   pipeline: (
     task: "feature-extraction",
     model: string,
-    options: { dtype: "q8" }
+    options: { dtype: "q8"; local_files_only: boolean }
   ) => Promise<RawFeaturePipeline>;
 }
 
@@ -35,6 +35,9 @@ export interface OnnxProviderOptions {
   dimensions: number;
   modelsDir: string;
   idleTimeoutMs: number;
+  offlineOnly?: boolean;
+  queryPrefix?: string;
+  documentPrefix?: string;
   onReady?: () => void;
   loadRuntime?: typeof importTransformersRuntime;
 }
@@ -66,12 +69,21 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
   private retryAt = 0;
   private retryDelay = 1000;
 
+  private failedOfflineLoad = false;
+
+  public get offlineLoadFailed(): boolean {
+    return this.failedOfflineLoad;
+  }
+
   private state: EmbeddingRuntimeState = "unloaded";
   private extractor: RawFeaturePipeline | null = null;
   private loadPromise: Promise<RawFeaturePipeline> | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
 
+  private readonly options: OnnxProviderOptions;
+
   constructor(options: OnnxProviderOptions) {
+    this.options = options;
     this.loadRuntime = options.loadRuntime ?? importTransformersRuntime;
     this.modelId = options.modelId;
     this.dimensions = options.dimensions;
@@ -88,10 +100,10 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
     return this.state === "ready" && this.extractor !== null;
   }
 
-  public async tryEmbedNonBlocking(text: string): Promise<Float32Array | null> {
+  public async tryEmbedNonBlocking(text: string, role?: "query" | "document"): Promise<Float32Array | null> {
     if (this.disposed) return null;
     if (this.state === "ready" && this.extractor) {
-      return this.computeVector(this.extractor, text);
+      return this.computeVector(this.extractor, text, role);
     }
 
     if (this.state === "unloaded" || this.state === "error") {
@@ -116,7 +128,9 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
       return;
     }
     void this.ensureLoaded().catch((err) => {
-      if (!this.disposed) logger.warn("Background ONNX embedding load failed; continuing in BM25 fallback mode.", err);
+      if (!this.disposed) logger.warn(this.options.offlineOnly
+        ? "REX_OFFLINE_ONLY: local ONNX cache unavailable or invalid. Continuing in BM25-only mode."
+        : "Background ONNX embedding load failed; continuing in BM25 fallback mode.", err);
     });
   }
 
@@ -138,11 +152,12 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
         if (this.disposed) throw new Error("ONNX provider disposed");
         transformers.env.cacheDir = this.modelsDir;
         transformers.env.allowLocalModels = true;
-        transformers.env.allowRemoteModels = true;
+        transformers.env.allowRemoteModels = !this.options.offlineOnly;
 
         logger.info(`Loading quantized ONNX embedding model '${this.modelId}'...`);
         const pipe = await transformers.pipeline("feature-extraction", this.modelId, {
           dtype: "q8",
+          local_files_only: !!this.options.offlineOnly,
         });
 
         if (this.disposed) {
@@ -151,6 +166,7 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
         }
         this.retryAt = 0;
         this.retryDelay = 1000;
+        this.failedOfflineLoad = false;
         this.extractor = pipe;
         this.state = "ready";
         this.touchIdleTimer();
@@ -168,6 +184,7 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
 
         return pipe;
       } catch (err) {
+        this.failedOfflineLoad = !this.disposed && !!this.options.offlineOnly;
         this.state = this.disposed ? "disabled" : "error";
         this.retryAt = Date.now() + this.retryDelay;
         this.retryDelay = Math.min(60_000, this.retryDelay * 2);
@@ -183,7 +200,8 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
 
   private async computeVector(
     pipe: RawFeaturePipeline,
-    rawText: string
+    rawText: string,
+    role: "query" | "document" = "document"
   ): Promise<Float32Array | null> {
     if (this.disposed || pipe !== this.extractor) return null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -193,7 +211,8 @@ export class OnnxLocalEmbeddingProvider implements IEmbeddingProvider {
       const truncated = rawText.trim().slice(0, 1100);
       if (!truncated) return null;
 
-      const output = await pipe(truncated, {
+      const prefix = role === "query" ? this.options.queryPrefix : this.options.documentPrefix;
+      const output = await pipe((prefix ?? "") + truncated, {
         pooling: "mean",
         normalize: true,
       });

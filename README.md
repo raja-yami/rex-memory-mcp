@@ -14,7 +14,7 @@ npm run build
 
 ### Optional model warmup
 
-Warmup downloads and verifies the default quantized ONNX model (about 23 MB) before your first session. If you skip it, keyword search remains available while the model loads in the background. For offline keyword search, skip warmup and set `REX_EMBEDDING_MODE` to `bm25-only`.
+Warmup downloads and verifies the default quantized ONNX model (about 24 MB including tokenizer) before your first session. If you skip it, keyword search remains available while the model loads in the background. For offline keyword search, skip warmup and set `REX_EMBEDDING_MODE` to `bm25-only`.
 
 **Bash**
 
@@ -60,14 +60,16 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
 ### Rex Memory Protocol
 
 - At the start of each coding task, call memory_retrieve with a concise
-  technical English query about the task. Include active_files when known.
+  query in the configured profile language about the task. Include active_files when known.
 - For both tools, set project_path to the absolute root of the project
   being worked on. Verify retrieved facts against current code and instructions.
 - Before finishing, call memory_store when you have new verified facts or
   decisions worth reusing. Send entries with content and tier. Use working
   for current plans, episodic for bug fixes, semantic for design decisions,
   and procedural for conventions.
-- Keep each entry in technical English and under 180 tokens. Reuse the same
+- Use technical English by default and in bm25-only mode. With ONNX and
+  multilingual-e5-small, use Indonesian, English or mixed text. If retrieval
+  reports keyword fallback or index mismatch, include exact inflected forms or English terms. Keep entries under 180 tokens. Reuse the same
   topic_key when revising a decision. Skip duplicates, secrets and personal data.
 - Leave source_authority at its default (agent_inferred) unless the user stated
   or approved the fact (user_explicit) or you confirmed it in code or tests
@@ -80,7 +82,7 @@ Paste this block into your agent's global rules, such as Antigravity's `GEMINI.m
 
 Rex selects the project from `project_path`, the first MCP workspace root, or the server's working directory, in that order. Databases live under `repos/<repo_id>/memory.db` in `REX_MEMORY_DIR`. The shared model cache lives under `models/`. Rex assumes one trusted local client. See [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md) for what `project_path` and `source_authority` do and do not protect.
 
-Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and moves it to the current schema version (`PRAGMA user_version = 3`).
+Search combines BM25, vector similarity, and related files and symbols. SQLite FTS5 uses the `unicode61` tokenizer so individual parts of paths and dotted topic keys are searchable. When an older database opens, Rex automatically rebuilds the legacy search index from existing memories in a transaction and moves it to the current schema version (`PRAGMA user_version = 4`).
 
 A missing `memories_fts` table is rebuilt on open, whatever schema version the database records. On first open, the active-hash index migration archives expired entries and older duplicates, preferring higher authority.
 
@@ -90,7 +92,7 @@ A missing `memories_fts` table is rebuilt on open, whatever schema version the d
 
 | Tool / Resource | Purpose |
 | :--- | :--- |
-| `memory_store` | Atomically ingest 1–20 technical English facts across `working`, `episodic`, `semantic`, or `procedural` layers with dedup, authority-checked `topic_key` superseding for non-episodic entries, and conflict detection. |
+| `memory_store` | Atomically ingest 1–20 facts in the configured language across `working`, `episodic`, `semantic`, or `procedural` layers with dedup, authority-checked `topic_key` superseding for non-episodic entries, and conflict detection. |
 | `memory_retrieve` | Hybrid search with BM25, file/symbol links and available vectors. `max_tokens` (100–8,000, default `1200`) limits the estimated size of the complete JSON text response, including metadata. File and symbol lists may be shortened and items omitted. When `omittedCount > 0`, optional `tokensIfAll` estimates the budget required to return all candidates without omitting any (omitted when `omittedCount === 0`). Actual model token counts can differ. |
 | `memory_resolve_conflict` | Reconcile ambiguous conflicts or merge/invalidate outdated plans in one audited transaction. |
 | `memory_prune` | Apply TTL expiration, deduplication and optional aggressive episodic decay atomically. Pending vectors are backfilled separately when ONNX is ready and `dry_run` is false. `prepare_consolidation` also lists clusters. `dry_run: true` counts what a real prune would archive through a read-only connection. It writes nothing, creates no database, and does not migrate an old one. For a repository with no database it returns zero counts and `status: "not_initialized"`. |
@@ -107,6 +109,8 @@ A missing `memories_fts` table is rebuilt on open, whatever schema version the d
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `REX_MEMORY_DIR` | Windows: `%LOCALAPPDATA%\rex-memory` (fallback `~\AppData\Local\rex-memory`)<br>macOS: `~/Library/Application Support/rex-memory`<br>Linux and other platforms: `$XDG_DATA_HOME/rex-memory` (fallback `~/.local/share/rex-memory`) | Root directory for per-repo databases and shared ONNX cache. |
+| `REX_EMBEDDING_PROFILE` | `default` | MiniLM or opt-in `multilingual-e5-small` (see Embedding profiles). |
+| `REX_OFFLINE_ONLY` | `false` | Set to `1` or `true` to restrict model loading to local files. |
 | `REX_EMBEDDING_MODE` | `onnx` | `onnx` (lazy q8 ONNX + BM25 fallback) or `bm25-only`. |
 | `REX_EMBEDDING_MODEL` | `Xenova/all-MiniLM-L6-v2` | HuggingFace ONNX feature-extraction model. Set it before the first use of a database. Changing it on an existing database disables vector search until you run `--reindex` (see below). |
 | `REX_EMBEDDING_DIMS` | `384` | Vector dimensions matching `REX_EMBEDDING_MODEL`. Changing it on an existing database disables vector search until you run `--reindex` (see below). |
@@ -142,7 +146,7 @@ If `--import` rejects an older export, inspect `line N` (counting from 1) in a p
 
 > **Trust options.** `REX_ALLOWED_ROOTS` and `REX_MAX_AUTHORITY` narrow what a client may do. They do not make Rex safe for clients that do not trust each other: the client still sends the authority and picks the project among the allowed roots. They are off by default, so 0.1.x behavior does not change. Details in [docs/TRUST-MODEL.md](docs/TRUST-MODEL.md).
 
-> **Changing the embedding model or dimensions.** Rex records which model and dimension built the vector index of each database. If `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` no longer match, Rex keeps serving BM25 keyword and graph search, stops writing vectors (new memories stay `pending`), deletes nothing, and logs one warning per database. `memory_status` then reports `embeddingEngine.indexStatus` as `mismatch_dims` or `mismatch_model`. Either restore the previous values or rebuild the index with `--reindex` (below). If you used a non-default model on a 0.1.x database, expect this state right after upgrading until you run `--reindex` once (see "Upgrading from 0.1.x" below). The warning goes to `stderr`, which some editor clients do not show. So `memory_retrieve` and `memory_status` also return a `notice` string in that state. It names the cause and the two ways out (`--reindex`, or restoring the previous values). The field is absent when `indexStatus` is `ok`, so normal output is unchanged. In `memory_retrieve` the notice counts toward `max_tokens`. When `max_tokens` is too small for the full text, a shorter notice is used, or none.
+> **Changing the embedding model or dimensions.** Rex records which model and dimension built the vector index of each database. If `REX_EMBEDDING_MODEL` or `REX_EMBEDDING_DIMS` no longer match, Rex keeps serving BM25 keyword and graph search, stops writing vectors (new memories stay `pending`), deletes nothing, and logs one warning per database. `memory_status` then reports `embeddingEngine.indexStatus` as `mismatch_dims` or `mismatch_model`. Either restore the previous values or rebuild the index with `--reindex` (below). If you used a non-default model on a 0.1.x database, expect this state right after upgrading until you run `--reindex` once (see "Upgrading from 0.1.x" below). The warning goes to `stderr`, which some editor clients do not show. So `memory_retrieve` and `memory_status` also return a `notice` string in that state. It names the cause and the two ways out (`--reindex`, or restoring the previous values). For a mismatch, use `rex-memory-mcp --reindex --project "PROJECT_ROOT"` with the active repository's absolute path in place of `PROJECT_ROOT`. An offline ONNX load failure also adds a notice. In `memory_retrieve` the notice counts toward `max_tokens`. When `max_tokens` is too small for the full text, a shorter notice is used, or none.
 
 ### Rebuilding the vector index (`--reindex`)
 
@@ -150,7 +154,7 @@ If `--import` rejects an older export, inspect `line N` (counting from 1) in a p
 node dist/index.js --reindex --project /path/to/repo
 ```
 
-`--reindex` re-embeds the active memories of one repository with the model set in `REX_EMBEDDING_MODEL` and `REX_EMBEDDING_DIMS`, replaces the vector table, and updates the recorded model. Without `--project` it uses the current directory. It needs `REX_EMBEDDING_MODE=onnx` and downloads the model if it is not cached, so it refuses to run in `bm25-only` mode and when no database exists for the project. Memory text, history, and links are not changed. Only active memories get a new vector. Replaced and expired memories keep their text but lose their stored vector, so after a rebuild they are found by keyword (BM25) search only, not by meaning. The new index is built in memory first and swapped in one transaction, so a failure leaves the old index in place. Run it once per repository. It is a command-line option only. No MCP tool can start it. Afterwards `embeddingEngine.indexStatus` is `ok`.
+`--reindex` re-embeds the active memories of one repository with the model set in `REX_EMBEDDING_MODEL` and `REX_EMBEDDING_DIMS`, replaces the vector table, and updates the recorded model. Without `--project` it uses the current directory. It needs `REX_EMBEDDING_MODE=onnx` and downloads the model if it is not cached and remote loads are allowed, so it refuses to run in `bm25-only` mode and when no database exists for the project. Memory text, history, and links are not changed. Only active memories get a new vector. Replaced and expired memories keep their text but lose their stored vector, so after a rebuild they are found by keyword (BM25) search only, not by meaning. The new index is built in memory first and swapped in one transaction, so a failure leaves the old index in place. Run it once per repository. It is a command-line option only. No MCP tool can start it. Afterwards `embeddingEngine.indexStatus` is `ok`.
 
 **Upgrading from 0.1.x.** The first time a 0.1.x database is opened for writing, Rex creates a fail-safe pre-migration backup under `repos/<repo_id>/backups/` and migrates the database from schema version 2 to 3 in one transaction (adding `rex_meta`). If backup creation fails, migration aborts before modifying `memory.db`. The migration records `Xenova/all-MiniLM-L6-v2` as the model and the dimension of the existing vector table. If you had used another model on a 0.1.x database, run `--reindex` once so the record is correct.
 
@@ -210,3 +214,53 @@ npm test
 ## License
 
 [MIT](LICENSE).
+
+## Embedding profiles
+
+| REX_EMBEDDING_PROFILE | Model (q8) | Dimensions | Query / document prefixes | Approx. download |
+|---|---|---:|---|---:|
+| default | Xenova/all-MiniLM-L6-v2 | 384 | none | 24 MB |
+| multilingual-e5-small | Xenova/multilingual-e5-small | 384 | `query: ` / `passage: ` | 135 MB |
+
+Set REX_OFFLINE_ONLY=1 or true to forbid remote model loads. A missing cache leaves interactive retrieval in BM25-only mode.
+
+For Indonesian, English or mixed queries and facts, set
+REX_EMBEDDING_PROFILE=multilingual-e5-small and restart the MCP server.
+Rex adds the prefixes internally, including during backfill and reindex.
+Explicit nonblank REX_EMBEDDING_MODEL and REX_EMBEDDING_DIMS override
+the profile's model and dimensions independently. The prefixes remain.
+Unset old overrides when switching. Unknown profiles, reserved #profile=
+in model IDs and malformed dimensions (integer required, minimum 16)
+stop startup. Verify custom dimensions with --warmup before first use.
+
+Default IDs stay compatible with existing unprefixed indexes. A non-default
+profile appends #profile= followed by its ID to the model ID stored in rex_meta.
+Changing profiles yields mismatch_model at equal dimensions. Back up first,
+then run rex-memory-mcp --reindex --project /absolute/path with the new
+settings for each repo and confirm memory_status reports ok. Restore the
+old profile and overrides to use the old index before rebuilding.
+
+For an offline machine, prefill REX_MEMORY_DIR/models with --warmup
+while online or copy a trusted cache. Offline ONNX cache misses log a warning on background load and add a
+`notice` to status and to BM25 retrieval when the response budget allows.
+Run `--warmup` online with offline mode off or prepare the local cache. Blocking warmup and reindex fail without a usable model.
+Cached Windows measurements added 88 MiB RSS for MiniLM and 393 MiB for E5.
+Prefer MiniLM or BM25-only on tight memory budgets. See [measurements](bench/README.md).
+
+### Indonesian lexical search
+
+SQLite schema v4 keeps FTS5 unicode61. It does not stem Indonesian words.
+A search for `simpan` misses `menyimpan`, `tersimpan` and `penyimpanan`.
+Rex uses prefix matching for tokens of at least three characters, so
+`penyimpan` can match `penyimpanan`. Hyphens separate repeated tokens in
+`file-file` and `ubah-ubah`. A single word can also match an unrepeated word.
+Rex searches adjacent phrases and component terms for paths and symbols
+like `src/data-cache.ts` and `node:sqlite`. It can find mixed text such as
+`saat build` by shared tokens. BM25 does not translate between languages.
+
+With E5 loaded and the vector index current, semantic matches can recover
+some missing lexical hits. In a separate probe on the 18 mixed memories,
+`simpan` returned no BM25 hits. E5 hybrid ranked the storage fact
+(`Penyimpanan arsip memakai volume terenkripsi.`) second after the theme
+preference. This probe is outside the scored splits. Include context or
+the exact inflected form when precision matters.

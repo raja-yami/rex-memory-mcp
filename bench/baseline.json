@@ -1117,5 +1117,160 @@
       }
     }
   },
-  "updatedAt": "2026-12-31T15:23:48.201Z"
+  "updatedAt": "2026-12-31T15:23:48.201Z",
+  "mixed": {
+    "corpusVersion": 1,
+    "profiles": {
+      "bm25-only": {
+        "status": "verified",
+        "modelId": null,
+        "dimensions": null,
+        "splits": {
+          "overall": {
+            "queryCount": 18,
+            "recallAt1": 0.555556,
+            "recallAt3": 0.555556,
+            "recallAt5": 0.555556,
+            "recallAt5Sum": 10,
+            "mrr": 0.555556,
+            "mrrSum": 10,
+            "avgTokensUsed": 173,
+            "p95TokensUsed": 348,
+            "avgMs": 1.89,
+            "p95Ms": 4.61,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 6,
+            "recallAt1": 0.5,
+            "recallAt3": 0.5,
+            "recallAt5": 0.5,
+            "recallAt5Sum": 3,
+            "mrr": 0.5,
+            "mrrSum": 3,
+            "avgTokensUsed": 117.83,
+            "p95TokensUsed": 243,
+            "avgMs": 2.34,
+            "p95Ms": 4.61,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 12,
+            "recallAt1": 0.583333,
+            "recallAt3": 0.583333,
+            "recallAt5": 0.583333,
+            "recallAt5Sum": 7,
+            "mrr": 0.583333,
+            "mrrSum": 7,
+            "avgTokensUsed": 200.58,
+            "p95TokensUsed": 348,
+            "avgMs": 1.67,
+            "p95Ms": 2.38,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "recordedAt": "2027-01-01T09:08:32.155Z"
+      },
+      "default": {
+        "status": "verified",
+        "modelId": "Xenova/all-MiniLM-L6-v2",
+        "dimensions": 384,
+        "splits": {
+          "overall": {
+            "queryCount": 18,
+            "recallAt1": 0.611111,
+            "recallAt3": 0.666667,
+            "recallAt5": 0.777778,
+            "recallAt5Sum": 14,
+            "mrr": 0.675617,
+            "mrrSum": 12.161111,
+            "avgTokensUsed": 1131.17,
+            "p95TokensUsed": 1140,
+            "avgMs": 9.95,
+            "p95Ms": 15.64,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 6,
+            "recallAt1": 0.5,
+            "recallAt3": 0.5,
+            "recallAt5": 0.666667,
+            "recallAt5Sum": 4,
+            "mrr": 0.551852,
+            "mrrSum": 3.311111,
+            "avgTokensUsed": 1131.33,
+            "p95TokensUsed": 1134,
+            "avgMs": 10.93,
+            "p95Ms": 15.64,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 12,
+            "recallAt1": 0.666667,
+            "recallAt3": 0.75,
+            "recallAt5": 0.833333,
+            "recallAt5Sum": 10,
+            "mrr": 0.7375,
+            "mrrSum": 8.85,
+            "avgTokensUsed": 1131.08,
+            "p95TokensUsed": 1140,
+            "avgMs": 9.46,
+            "p95Ms": 13.49,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "recordedAt": "2027-01-01T09:08:34.161Z"
+      },
+      "multilingual-e5-small": {
+        "status": "verified",
+        "modelId": "Xenova/multilingual-e5-small",
+        "dimensions": 384,
+        "splits": {
+          "overall": {
+            "queryCount": 18,
+            "recallAt1": 0.722222,
+            "recallAt3": 0.777778,
+            "recallAt5": 0.833333,
+            "recallAt5Sum": 15,
+            "mrr": 0.778395,
+            "mrrSum": 14.011111,
+            "avgTokensUsed": 1129,
+            "p95TokensUsed": 1139,
+            "avgMs": 10.16,
+            "p95Ms": 14.75,
+            "forbiddenHitsAt5": 0
+          },
+          "tune": {
+            "queryCount": 6,
+            "recallAt1": 0.666667,
+            "recallAt3": 0.666667,
+            "recallAt5": 0.666667,
+            "recallAt5Sum": 4,
+            "mrr": 0.7,
+            "mrrSum": 4.2,
+            "avgTokensUsed": 1128.67,
+            "p95TokensUsed": 1132,
+            "avgMs": 9.91,
+            "p95Ms": 12.09,
+            "forbiddenHitsAt5": 0
+          },
+          "test": {
+            "queryCount": 12,
+            "recallAt1": 0.75,
+            "recallAt3": 0.833333,
+            "recallAt5": 0.916667,
+            "recallAt5Sum": 11,
+            "mrr": 0.817593,
+            "mrrSum": 9.811111,
+            "avgTokensUsed": 1129.17,
+            "p95TokensUsed": 1139,
+            "avgMs": 10.29,
+            "p95Ms": 14.75,
+            "forbiddenHitsAt5": 0
+          }
+        },
+        "recordedAt": "2027-01-01T09:08:37.938Z"
+      }
+    }
+  }
 }

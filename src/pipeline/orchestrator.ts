@@ -2,7 +2,7 @@ import { checkSecret } from "../core/secret-guard.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { RexConfig } from "../config/env.js";
-import { indexNotice } from "../core/index-notice.js";
+import { embeddingNoticeCandidates, indexNotice } from "../core/index-notice.js";
 import { checkLinkHealth } from "../core/link-checker.js";
 import { logger } from "../core/logger.js";
 import { formatRepositoryExport } from "../core/memory-export.js";
@@ -103,6 +103,9 @@ export class MemoryPipelineOrchestrator {
     } else {
       this.embeddingProvider = new OnnxLocalEmbeddingProvider({
         modelId: config.embeddingModel,
+        offlineOnly: config.offlineOnly,
+        queryPrefix: config.embeddingProfile.queryPrefix,
+        documentPrefix: config.embeddingProfile.documentPrefix,
         dimensions: config.embeddingDims,
         modelsDir: config.modelsDir,
         idleTimeoutMs: config.embeddingIdleTimeoutMs,
@@ -577,8 +580,10 @@ export class MemoryPipelineOrchestrator {
         })
       : null;
     if (report) return report;
+    const [notice] = embeddingNoticeCandidates("ok", this.embeddingProvider.offlineLoadFailed);
     return {
       status: "not_initialized",
+      ...(notice === undefined ? {} : { notice }),
       repoId: identity.repoId,
       canonicalRoot: identity.canonicalRoot,
       dbPath: path.join(this.config.reposDir, identity.repoId, "memory.db"),
@@ -599,7 +604,7 @@ export class MemoryPipelineOrchestrator {
   ): RepoStatusReport {
     const stats = adapter.getStats();
     const index = adapter.getEmbeddingIndexState();
-    const notice = indexNotice(index.status);
+    const [notice] = embeddingNoticeCandidates(index.status, this.embeddingProvider.offlineLoadFailed);
     const schema = adapter.getSchemaInfo();
     const linkHealth = options?.checkLinks
       ? checkLinkHealth(identity.canonicalRoot, adapter.listActiveFilePaths())

@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -275,7 +276,8 @@ async function waitForOnnxReady(call, warmupDir, timeoutMs = 60_000) {
   throw new Error(`Timed out after ${timeoutMs}ms waiting for ONNX embedding engine to become ready.`);
 }
 
-async function runModeBenchmark(mode, corpus, options) {
+export async function runModeBenchmark(mode, corpus, options) {
+  const modelId = options.profile?.modelId ?? DEFAULT_MODEL_ID;
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), `rex-bench-${mode}-`));
   const projectDir = path.join(tempRoot, "bench-project");
   const warmupDir = path.join(tempRoot, "_warmup");
@@ -292,7 +294,8 @@ async function runModeBenchmark(mode, corpus, options) {
       ...process.env,
       REX_MEMORY_DIR: dataDir,
       REX_EMBEDDING_MODE: mode === "hybrid" ? "onnx" : "bm25-only",
-      REX_EMBEDDING_MODEL: DEFAULT_MODEL_ID,
+      REX_EMBEDDING_PROFILE: options.profile?.id ?? "default",
+      REX_EMBEDDING_MODEL: modelId,
       REX_EMBEDDING_DIMS: "384",
       REX_EMBEDDING_IDLE_MS: "300000",
       REX_AUTO_PRUNE_INTERVAL: "10000",
@@ -300,7 +303,7 @@ async function runModeBenchmark(mode, corpus, options) {
     };
 
     if (mode === "hybrid") {
-      seedModelCacheReadOnly(modelsDir, DEFAULT_MODEL_ID, options.modelsCache);
+      seedModelCacheReadOnly(modelsDir, modelId, options.modelsCache);
       const warmupRun = spawnSync(process.execPath, [DIST_ENTRY, "--warmup"], {
         env,
         encoding: "utf8",
@@ -460,7 +463,7 @@ async function runModeBenchmark(mode, corpus, options) {
       mode,
       status: "verified",
       retrievalMode: expectedRetrievalMode,
-      modelId: mode === "hybrid" ? DEFAULT_MODEL_ID : null,
+      modelId: mode === "hybrid" ? modelId : null,
       dimensions: mode === "hybrid" ? 384 : null,
       corpusVersion: corpus.corpusVersion,
       recordedAt: new Date().toISOString(),
@@ -589,7 +592,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((err) => {
   process.stderr.write(`[rex-bench] Error: ${err instanceof Error ? err.message : String(err)}\n`);
   process.exitCode = 1;
 });

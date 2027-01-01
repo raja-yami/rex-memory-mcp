@@ -1,5 +1,5 @@
 import { extractCodeEntities } from "../core/code-extractor.js";
-import { indexNoticeCandidates } from "../core/index-notice.js";
+import { embeddingNoticeCandidates } from "../core/index-notice.js";
 import { normalizeRelativeFilePath } from "../core/repo-resolver.js";
 import { packWithinTokenBudget } from "../core/token-budget.js";
 import type { IEmbeddingProvider } from "../embeddings/interface.js";
@@ -62,7 +62,10 @@ export async function retrieveMemoriesTwoStage(
     ...(enableGraph2Hop ? { hop2: true } : {}),
   });
 
-  const cached = hotCache.getQueryResult(adapter, currentDataVersion, cacheKey);
+  // Keep retries possible and bypass cached responses from before the offline failure.
+  const cached = embeddingProvider.offlineLoadFailed
+    ? undefined
+    : hotCache.getQueryResult(adapter, currentDataVersion, cacheKey);
   if (cached) {
     return cached;
   }
@@ -70,7 +73,7 @@ export async function retrieveMemoriesTwoStage(
   // Non-blocking vector query: returns null immediately if ONNX is still loading or disabled.
   // Skipped when the configured model does not match the stored vector index.
   const queryVector = adapter.getEmbeddingIndexState().status === "ok"
-    ? await embeddingProvider.tryEmbedNonBlocking(query.query)
+    ? await embeddingProvider.tryEmbedNonBlocking(query.query, "query")
     : null;
   const retrievalMode: RetrievalResult["retrievalMode"] = queryVector
     ? "hybrid-onnx-bm25"
@@ -285,18 +288,21 @@ export async function retrieveMemoriesTwoStage(
     .sort((a, b) => b.score - a.score);
 
   // --- Strict Token Budget Packing ---
+  const offlineLoadFailed = !queryVector && embeddingProvider.offlineLoadFailed;
   const result = packWithinTokenBudget(diversified, {
     repoId: adapter.repoId,
     maxTokens: query.maxTokens,
     retrievalMode,
-    notices: indexNoticeCandidates(adapter.getEmbeddingIndexState().status),
+    notices: embeddingNoticeCandidates(adapter.getEmbeddingIndexState().status, offlineLoadFailed),
   });
 
   if (result.items.length > 0) {
     adapter.touchMemoryAccess(result.items.map((i) => i.id));
   }
   const postReadDataVersion = adapter.getDataVersion();
-  if (currentDataVersion === postReadDataVersion) {
+  if (currentDataVersion !== postReadDataVersion) {
+    hotCache.invalidateRepo(adapter.repoId);
+  } else if (!offlineLoadFailed) {
     const included = new Set(result.items.map((item) => item.id));
     let expiresAt = Infinity;
     for (const record of validCandidates) {
@@ -305,8 +311,6 @@ export async function retrieveMemoriesTwoStage(
       }
     }
     hotCache.setQueryResult(adapter, postReadDataVersion, cacheKey, result, expiresAt);
-  } else {
-    hotCache.invalidateRepo(adapter.repoId);
   }
   return result;
 }
