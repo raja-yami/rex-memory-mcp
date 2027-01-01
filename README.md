@@ -1,3 +1,5 @@
+[![M8ven Score](https://m8ven.ai/badge/mcp/raja-yami-rex-memory-mcp-8eekzf?v=7d3b8c088b166d1d1e3454d50164a1a0)](https://m8ven.ai/mcp/raja-yami-rex-memory-mcp-8eekzf?s=readme)
+
 # Rex Memory MCP (`rex-memory-mcp`)
 
 Rex Memory is a local MCP server that helps coding agents recall project decisions, conventions, and past fixes. It communicates over stdio and stores each repository's memories in a separate SQLite database. No external database or local LLM is required.
