@@ -244,3 +244,21 @@ while online or copy a trusted cache. Offline cache misses log a warning
 on background load. Blocking warmup and reindex fail without a usable model.
 Cached Windows measurements added 88 MiB RSS for MiniLM and 393 MiB for E5.
 Prefer MiniLM or BM25-only on tight memory budgets. See [measurements](bench/README.md).
+
+### Indonesian lexical search
+
+SQLite schema v4 keeps FTS5 unicode61. It does not stem Indonesian words.
+A search for `simpan` misses `menyimpan`, `tersimpan` and `penyimpanan`.
+Rex uses prefix matching for tokens of at least three characters, so
+`penyimpan` can match `penyimpanan`. Hyphens separate repeated tokens in
+`file-file` and `ubah-ubah`. A single word can also match an unrepeated word.
+Rex searches adjacent phrases and component terms for paths and symbols
+like `src/data-cache.ts` and `node:sqlite`. It can find mixed text such as
+`saat build` by shared tokens. BM25 does not translate between languages.
+
+With E5 loaded and the vector index current, semantic matches can recover
+some missing lexical hits. In a separate probe on the 18 mixed memories,
+`simpan` returned no BM25 hits. E5 hybrid ranked the storage fact
+(`Penyimpanan arsip memakai volume terenkripsi.`) second after the theme
+preference. This probe is outside the scored splits. Include context or
+the exact inflected form when precision matters.
