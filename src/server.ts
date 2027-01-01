@@ -5,7 +5,6 @@ import { checkSecret } from "./core/secret-guard.js";
 import { RexError } from "./core/trust.js";
 import type { MemoryPipelineOrchestrator } from "./pipeline/orchestrator.js";
 import {
-  GuardedStoreToolSchema,
   MemoryPruneToolSchema,
   MemoryResolveConflictToolSchema,
   MemoryRetrieveToolSchema,
@@ -57,7 +56,7 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
       title: "Store Project Memories",
       description:
         "Ingest 1-20 structured project memories across 4 layers (working, episodic, semantic, procedural) with automatic deduplication, topic_key superseding, and conflict detection. Write all content in concise technical English.",
-      inputSchema: orchestrator.config.blockSecrets ? GuardedStoreToolSchema : MemoryStoreToolSchema,
+      inputSchema: MemoryStoreToolSchema,
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -68,9 +67,9 @@ export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): Mc
     async (args) => {
       try {
         if (orchestrator.config.blockSecrets) {
-          for (const entry of args.entries) {
-            if ("topic" in entry) checkSecret("topic", entry.topic);
-            if ("reasoning" in entry) checkSecret("reasoning", entry.reasoning);
+          for (const [i, entry] of args.entries.entries()) {
+            checkSecret(`entries[${i}].topic`, entry.topic);
+            checkSecret(`entries[${i}].reasoning`, entry.reasoning);
           }
         }
         const result = await orchestrator.storeBatch({

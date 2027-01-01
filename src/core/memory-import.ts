@@ -129,7 +129,8 @@ export function parseAndValidateImportJsonl(rawJsonl: string, blockSecrets = fal
 
     if (blockSecrets) {
       for (const [field, value] of Object.entries(obj)) {
-        checkSecret(importFields.has(field) ? field : "import record", value);
+        const label = importFields.has(field) ? field : "import record";
+        checkSecret(`line ${lineNo}: ${label}`, value);
       }
     }
     const type = obj.type;

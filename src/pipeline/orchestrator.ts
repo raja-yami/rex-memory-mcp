@@ -124,12 +124,12 @@ export class MemoryPipelineOrchestrator {
     // Refuse the whole batch before resolving, embedding or writing anything.
     if (this.config.blockSecrets) {
       checkSecret("session_id", params.sessionId);
-      for (const entry of params.entries) {
-        checkSecret("content", entry.content);
-        checkSecret("topic_key", entry.topicKey);
-        checkSecret("tags", entry.tags);
-        checkSecret("symbols", entry.symbols);
-        checkSecret("file_paths", entry.filePaths);
+      for (const [i, entry] of params.entries.entries()) {
+        checkSecret(`entries[${i}].content`, entry.content);
+        checkSecret(`entries[${i}].topic_key`, entry.topicKey);
+        checkSecret(`entries[${i}].tags`, entry.tags);
+        checkSecret(`entries[${i}].symbols`, entry.symbols);
+        checkSecret(`entries[${i}].file_paths`, entry.filePaths);
       }
     }
     assertAuthorityWithinLimit(params.entries, this.config.maxAuthority);

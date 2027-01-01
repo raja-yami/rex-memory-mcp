@@ -28,13 +28,14 @@ async function rejected(client, name, args, field, secret) {
   const error = JSON.parse(response.content[0].text);
   assert.equal(error.code, "SECRET_DETECTED");
   assert.ok(error.error.includes(field));
+  if (secret === token) assert.ok(error.error.includes("GitHub credential in " + field + "."));
 }
 
 test("guard rejects each credential family before opening storage and redacts stderr", async (t) => {
   const env = guarded(t);
   const { stderr } = await session(env, async ({ client, call }) => {
     for (const secret of patterns) {
-      await rejected(client, "memory_store", { entries: [fact("Use " + secret)] }, "content", secret);
+      await rejected(client, "memory_store", { entries: [fact("Use " + secret)] }, "entries[0].content", secret);
     }
     assert.equal((await call("memory_status", {})).status, "not_initialized");
   });
@@ -48,14 +49,44 @@ test("true guards every store field atomically and rejects merge before source l
       const value = ["tags", "symbols", "file_paths"].includes(field) ? [token] : token;
       await rejected(client, "memory_store", {
         entries: [fact("First valid fact"), fact("Second fact", { [field]: value })],
-      }, field, token);
+      }, `entries[1].${field}`, token);
     }
     await rejected(client, "memory_resolve_conflict", {
       resolution: "merge", losing_ids: ["mem_absent"], merged_content: token,
     }, "merged_content", token);
+    await rejected(client, "memory_resolve_conflict", {
+      resolution: "merge", losing_ids: ["mem_absent"], merged_content: "Clean merge", merged_topic_key: token,
+    }, "merged_topic_key", token);
     assert.equal((await call("memory_status", {})).status, "not_initialized");
   });
   assert.equal(stderr().includes(token), false);
+});
+
+test("store advertises the same optional fields and discards them in both modes", async (t) => {
+  const schemas = [];
+  for (const flag of ["0", "1"]) {
+    const env = { ...guarded(t), REX_BLOCK_SECRETS: flag };
+    const { result: dbPath } = await session(env, async ({ client, call }) => {
+      const { tools } = await client.listTools();
+      const schema = tools.find(tool => tool.name === "memory_store").inputSchema;
+      schemas.push(schema);
+      const item = schema.properties.entries.items;
+      for (const field of ["topic", "reasoning"]) {
+        assert.equal(item.properties[field]?.type, "string");
+        assert.equal(item.required.includes(field), false);
+      }
+      const result = await call("memory_store", {
+        entries: [fact("Persist only this fact", { topic: "TransientTopicMarker", reasoning: "TransientReasonMarker" })],
+      });
+      assert.equal(result.stored.length, 1);
+      return (await call("memory_status", {})).dbPath;
+    });
+    const bytes = fs.readFileSync(dbPath);
+    assert.ok(bytes.includes("Persist only this fact"));
+    assert.equal(bytes.includes("TransientTopicMarker"), false);
+    assert.equal(bytes.includes("TransientReasonMarker"), false);
+  }
+  assert.deepEqual(schemas[0], schemas[1]);
 });
 
 test("ordinary code passes and credential blocking defaults to off", async (t) => {
@@ -82,14 +113,18 @@ test("CLI rejects a late secret before replace, backup or logging", async (t) =>
   });
   assert.equal(cli("--export", "--out", file).status, 0);
   const rows = fs.readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  rows.filter(row => row.type === "memory").at(-1).tags = [token];
-  fs.writeFileSync(file, rows.map(row => JSON.stringify(row)).join("\n"));
+  const index = rows.findLastIndex(row => row.type === "memory");
+  rows[index].tags = [token];
+  const lines = rows.map(row => JSON.stringify(row));
+  lines.splice(index, 0, ""); // A blank physical line still counts.
+  fs.writeFileSync(file, lines.join("\r\n"));
   const before = fs.readFileSync(dbPath);
   const files = fs.readdirSync(path.dirname(dbPath));
   const result = cli("--import", file, "--mode", "replace", "--confirm");
   assert.equal(result.status, 1);
   assert.equal((result.stdout + result.stderr).includes(token), false);
   assert.match(result.stderr, /SECRET_DETECTED.*github.*tags/i);
+  assert.ok(result.stderr.includes(`line ${index + 2}: tags`));
   assert.deepEqual(fs.readFileSync(dbPath), before);
   assert.deepEqual(fs.readdirSync(path.dirname(dbPath)), files);
 });
