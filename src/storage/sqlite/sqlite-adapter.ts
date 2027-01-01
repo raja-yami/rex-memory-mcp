@@ -236,7 +236,11 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
   /** The `user_version` stored in the file, and whether opening it for writing would migrate it. */
   public getSchemaInfo(): { schemaVersion: number; migrationPending: boolean } {
     const schemaVersion = Number(this.db.prepare("PRAGMA user_version").get()?.user_version ?? 0);
-    return { schemaVersion, migrationPending: schemaVersion < CURRENT_SQLITE_SCHEMA_VERSION };
+    const hasProvenance = this.isInitialized() ? this.hasMemoryEntityProvenanceColumn() : true;
+    return {
+      schemaVersion,
+      migrationPending: schemaVersion < CURRENT_SQLITE_SCHEMA_VERSION || !hasProvenance,
+    };
   }
 
   private ensureActiveHashIndex(): void {
@@ -428,19 +432,22 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
       for (const filePath of candidate.filePaths) {
         const entityId = this.upsertEntity("file", filePath.toLowerCase());
-        this.insertMemoryEntity(id, entityId, "MODIFIES_FILE");
+        const prov = candidate.linkProvenance?.files[filePath.toLowerCase()] ?? "unknown";
+        this.insertMemoryEntity(id, entityId, "MODIFIES_FILE", prov);
       }
       for (const sym of candidate.symbols) {
         const entityId = this.upsertEntity("symbol", sym.toLowerCase());
-        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL");
+        const prov = candidate.linkProvenance?.symbols[sym.toLowerCase()] ?? "unknown";
+        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL", prov);
       }
       for (const errCode of candidate.errorCodes) {
         const entityId = this.upsertEntity("error_code", errCode.toLowerCase());
-        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL");
+        const prov = candidate.linkProvenance?.errorCodes[errCode.toLowerCase()] ?? "unknown";
+        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL", prov);
       }
       if (candidate.topicKey) {
         const entityId = this.upsertEntity("topic", candidate.topicKey.toLowerCase());
-        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL");
+        this.insertMemoryEntity(id, entityId, "MENTIONS_SYMBOL", "explicit");
       }
 
       if (supersedeIds.length > 0) {
@@ -1096,14 +1103,22 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       normalizedName: String(r.normalized_name),
     }));
 
+    const hasProvenanceCol = this.hasMemoryEntityProvenanceColumn();
     const memEntityRows = this.db
       .prepare(
-        `SELECT me.memory_id, me.entity_id, e.entity_type, e.normalized_name, me.relation_type
-         FROM memory_entities me
-         JOIN memories m ON m.id = me.memory_id
-         JOIN entities e ON e.id = me.entity_id
-         WHERE m.repo_id = ?
-         ORDER BY me.memory_id ASC, me.entity_id ASC, me.relation_type ASC`
+        hasProvenanceCol
+          ? `SELECT me.memory_id, me.entity_id, e.entity_type, e.normalized_name, me.relation_type, me.provenance
+             FROM memory_entities me
+             JOIN memories m ON m.id = me.memory_id
+             JOIN entities e ON e.id = me.entity_id
+             WHERE m.repo_id = ?
+             ORDER BY me.memory_id ASC, me.entity_id ASC, me.relation_type ASC`
+          : `SELECT me.memory_id, me.entity_id, e.entity_type, e.normalized_name, me.relation_type, 'unknown' AS provenance
+             FROM memory_entities me
+             JOIN memories m ON m.id = me.memory_id
+             JOIN entities e ON e.id = me.entity_id
+             WHERE m.repo_id = ?
+             ORDER BY me.memory_id ASC, me.entity_id ASC, me.relation_type ASC`
       )
       .all(this.repoId);
     const memoryEntities: ExportedMemoryEntityRecord[] = memEntityRows.map((r) => ({
@@ -1112,6 +1127,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
       entityType: String(r.entity_type) as EntityType,
       normalizedName: String(r.normalized_name),
       relationType: String(r.relation_type),
+      provenance: parseLinkProvenance(r.provenance),
     }));
 
     const edgeRows = this.db
@@ -1331,7 +1347,7 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
         const links = explicitLinksByMem.get(mem.id) ?? deriveFallbackEntityLinks(mem);
         for (const link of links) {
           const entityId = this.upsertEntity(link.entityType, link.normalizedName.toLowerCase());
-          this.insertMemoryEntity(mem.id, entityId, link.relationType);
+          this.insertMemoryEntity(mem.id, entityId, link.relationType, link.provenance ?? "unknown");
         }
       }
 
@@ -2036,11 +2052,23 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     insert.run("embedding_schema_version", String(EMBEDDING_SCHEMA_VERSION));
   }
 
+  private hasMemoryEntityProvenanceColumn(): boolean {
+    const exists = this.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memory_entities'")
+      .get();
+    if (!exists) return false;
+    return this.db
+      .prepare("PRAGMA table_info(memory_entities)")
+      .all()
+      .some((col) => String(col.name) === "provenance");
+  }
+
   private detectPendingMigration(): {
     required: boolean;
     currentVersion: number;
     ftsMissing: boolean;
     hasLegacyTokenchars: boolean;
+    missingProvenanceColumn: boolean;
   } {
     const versionRow = this.db.prepare("PRAGMA user_version").get();
     const currentVersion = Number(versionRow?.user_version ?? 0);
@@ -2051,13 +2079,17 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     const ftsSql = ftsMasterRow?.sql ? String(ftsMasterRow.sql) : "";
     const ftsMissing = !ftsMasterRow;
     const hasLegacyTokenchars = /tokenchars/i.test(ftsSql);
+    const missingProvenanceColumn = !this.hasMemoryEntityProvenanceColumn();
     const required =
-      ftsMissing || hasLegacyTokenchars || currentVersion < CURRENT_SQLITE_SCHEMA_VERSION;
-    return { required, currentVersion, ftsMissing, hasLegacyTokenchars };
+      ftsMissing ||
+      hasLegacyTokenchars ||
+      missingProvenanceColumn ||
+      currentVersion < CURRENT_SQLITE_SCHEMA_VERSION;
+    return { required, currentVersion, ftsMissing, hasLegacyTokenchars, missingProvenanceColumn };
   }
 
   private ensureSchemaMigrations(preexisting: boolean): void {
-    const { required, currentVersion, ftsMissing, hasLegacyTokenchars } =
+    const { required, currentVersion, ftsMissing, hasLegacyTokenchars, missingProvenanceColumn } =
       this.detectPendingMigration();
 
     if (!required) {
@@ -2110,6 +2142,12 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
 
       if (currentVersion < 3) {
         this.initEmbeddingMeta(preexisting);
+      }
+
+      if (missingProvenanceColumn) {
+        this.db.exec(
+          `ALTER TABLE memory_entities ADD COLUMN provenance TEXT NOT NULL DEFAULT 'unknown' CHECK (provenance IN ('explicit', 'extracted', 'heuristic', 'unknown'));`
+        );
       }
 
       if (currentVersion < CURRENT_SQLITE_SCHEMA_VERSION) {
@@ -2222,13 +2260,25 @@ export class SqliteStorageAdapter implements IMemoryStorageAdapter {
     return id;
   }
 
-  private insertMemoryEntity(memoryId: string, entityId: string, relationType: string): void {
+  private insertMemoryEntity(
+    memoryId: string,
+    entityId: string,
+    relationType: string,
+    provenance: LinkProvenance = "unknown"
+  ): void {
     this.db
       .prepare(
-        `INSERT OR IGNORE INTO memory_entities (memory_id, entity_id, relation_type)
-         VALUES (?, ?, ?)`
+        `INSERT INTO memory_entities (memory_id, entity_id, relation_type, provenance)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(memory_id, entity_id, relation_type) DO UPDATE SET
+           provenance = CASE
+             WHEN excluded.provenance = 'explicit' OR memory_entities.provenance = 'explicit' THEN 'explicit'
+             WHEN excluded.provenance = 'extracted' OR memory_entities.provenance = 'extracted' THEN 'extracted'
+             WHEN excluded.provenance = 'heuristic' OR memory_entities.provenance = 'heuristic' THEN 'heuristic'
+             ELSE 'unknown'
+           END`
       )
-      .run(memoryId, entityId, relationType);
+      .run(memoryId, entityId, relationType, provenance);
   }
 
   private insertEdge(
@@ -2294,6 +2344,14 @@ function parseEmbeddingStatus(val: SQLOutputValue | undefined): EmbeddingStatus 
     return s;
   }
   return "pending";
+}
+
+function parseLinkProvenance(val: SQLOutputValue | undefined): LinkProvenance {
+  const s = String(val);
+  if (s === "explicit" || s === "extracted" || s === "heuristic" || s === "unknown") {
+    return s;
+  }
+  return "unknown";
 }
 
 function mapRowToRecord(row: SqlRow): MemoryRecord {

@@ -32,13 +32,13 @@ test("Schema v2 recovers missing FTS from all records including history", async 
   const { db, store, connect, client } = await fixture(t);
   await store(fact("Sentinel legacy", { topic_key: "arch" }), fact("Sentinel current", { topic_key: "arch" }));
   await client.close();
-  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 3);
+  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 4);
   db.exec("DROP TABLE memories_fts");
   const next = await connect();
   const result = await next.run("memory_retrieve", { query: "sentinel", include_history: true });
   assert.equal(result.items.length, 2);
   assert.equal(db.prepare("SELECT count(*) n FROM memories_fts").get().n, 2);
-  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 3);
+  assert.equal(db.prepare("PRAGMA user_version").get().user_version, 4);
 });
 
 test("SQLite initialization closes its handle on extension lockdown or core DDL failure", async (t) => {

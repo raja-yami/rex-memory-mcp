@@ -170,7 +170,7 @@ test("BM25-only tokenization matches mid-delimiter identifiers, special-symbol q
   assert.equal(preMigrationHits.length, 0);
   rawDb.close();
 
-  // Reconnect MCP server: SqliteStorageAdapter must detect legacy FTS5, rebuild it, and bump user_version = 3
+  // Reconnect MCP server: SqliteStorageAdapter must detect legacy FTS5, rebuild it, and bump user_version = 4
   const migratedClient = await makeClient();
   t.after(async () => {
     await migratedClient.close();
@@ -197,7 +197,7 @@ test("BM25-only tokenization matches mid-delimiter identifiers, special-symbol q
     .get();
   checkDb.close();
 
-  assert.equal(Number(verRow.user_version), 3);
+  assert.equal(Number(verRow.user_version), 4);
   assert.equal(/tokenchars/i.test(String(ddlRow.sql)), false);
 });
 

@@ -89,6 +89,7 @@ export function formatExportJsonl(
         entityType: link.entityType,
         normalizedName: link.normalizedName,
         relationType: link.relationType,
+        provenance: link.provenance ?? "unknown",
       })
     );
   }

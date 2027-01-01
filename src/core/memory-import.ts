@@ -10,6 +10,7 @@ import type {
   ExportedMemoryEdgeRecord,
   ExportedMemoryEntityRecord,
   ImportLineError,
+  LinkProvenance,
   MemoryEdgeType,
   MemoryRecord,
   MemoryStatus,
@@ -27,6 +28,12 @@ const VALID_AUTHORITIES = new Set<SourceAuthority>([
 ]);
 const VALID_EMBEDDING_STATUSES = new Set<EmbeddingStatus>(["ready", "pending", "skipped"]);
 const VALID_ENTITY_TYPES = new Set<EntityType>(["file", "symbol", "error_code", "topic"]);
+const VALID_LINK_PROVENANCES = new Set<LinkProvenance>([
+  "explicit",
+  "extracted",
+  "heuristic",
+  "unknown",
+]);
 const VALID_EDGE_TYPES = new Set<MemoryEdgeType>([
   "MODIFIES_FILE",
   "MENTIONS_SYMBOL",
@@ -364,12 +371,18 @@ export function parseAndValidateImportJsonl(rawJsonl: string): ParsedImportBundl
         errors.push({ line: lineNo, message: "Invalid 'memory_entity' record fields." });
         continue;
       }
+      const provRaw = obj.provenance === undefined ? "unknown" : obj.provenance;
+      if (typeof provRaw !== "string" || !VALID_LINK_PROVENANCES.has(provRaw as LinkProvenance)) {
+        errors.push({ line: lineNo, message: `Invalid 'memory_entity' provenance '${String(provRaw)}'.` });
+        continue;
+      }
       memoryEntities.push({
         memoryId: obj.memoryId.trim(),
         entityId: typeof obj.entityId === "string" ? obj.entityId.trim() : "",
         entityType: obj.entityType as EntityType,
         normalizedName: obj.normalizedName.trim().toLowerCase(),
         relationType: obj.relationType.trim(),
+        provenance: provRaw as LinkProvenance,
       });
       continue;
     }
@@ -449,6 +462,7 @@ export function deriveFallbackEntityLinks(mem: MemoryRecord): ExportedMemoryEnti
       entityType: "file",
       normalizedName: fp.toLowerCase(),
       relationType: "MODIFIES_FILE",
+      provenance: "unknown",
     });
   }
   for (const sym of mem.symbols) {
@@ -458,6 +472,7 @@ export function deriveFallbackEntityLinks(mem: MemoryRecord): ExportedMemoryEnti
       entityType: "symbol",
       normalizedName: sym.toLowerCase(),
       relationType: "MENTIONS_SYMBOL",
+      provenance: "unknown",
     });
   }
   for (const errCode of extracted.errorCodes) {
@@ -467,6 +482,7 @@ export function deriveFallbackEntityLinks(mem: MemoryRecord): ExportedMemoryEnti
       entityType: "error_code",
       normalizedName: errCode.toLowerCase(),
       relationType: "MENTIONS_SYMBOL",
+      provenance: "unknown",
     });
   }
   if (mem.topicKey) {
@@ -476,6 +492,7 @@ export function deriveFallbackEntityLinks(mem: MemoryRecord): ExportedMemoryEnti
       entityType: "topic",
       normalizedName: mem.topicKey.toLowerCase(),
       relationType: "MENTIONS_SYMBOL",
+      provenance: "unknown",
     });
   }
   return links;

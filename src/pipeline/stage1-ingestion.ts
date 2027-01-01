@@ -52,6 +52,7 @@ export function ingestMemoryEntry(
     filePaths: extracted.filePaths,
     symbols: extracted.symbols,
     errorCodes: extracted.errorCodes,
+    linkProvenance: extracted.provenance,
     tags: normalizedTags,
     sourceAuthority: entry.sourceAuthority ?? "agent_inferred",
     supersedesIds: [...new Set((entry.supersedesIds ?? []).map((s) => s.trim()).filter(Boolean))],

@@ -9,7 +9,7 @@
  * - `rex_meta`: Records which embedding model and dimension built the vector index (schema v3)
  */
 
-export const CURRENT_SQLITE_SCHEMA_VERSION = 3;
+export const CURRENT_SQLITE_SCHEMA_VERSION = 4;
 /** Version of the embedding identity layout stored in `rex_meta` (`embedding_schema_version`). */
 export const EMBEDDING_SCHEMA_VERSION = 1;
 /**
@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS memory_entities (
   memory_id TEXT NOT NULL,
   entity_id TEXT NOT NULL,
   relation_type TEXT NOT NULL,
+  provenance TEXT NOT NULL DEFAULT 'unknown' CHECK (provenance IN ('explicit', 'extracted', 'heuristic', 'unknown')),
   PRIMARY KEY (memory_id, entity_id, relation_type),
   FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE,
   FOREIGN KEY (entity_id) REFERENCES entities(id) ON DELETE CASCADE

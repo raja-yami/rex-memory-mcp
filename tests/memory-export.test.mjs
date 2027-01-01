@@ -124,7 +124,7 @@ test("--export jsonl outputs complete self-contained memories, entity links, sup
   assert.equal(lines[0].type, "header");
   assert.equal(lines[0].format, "rex-memory-jsonl");
   assert.equal(lines[0].exportVersion, 1);
-  assert.equal(lines[0].schemaVersion, 3);
+  assert.equal(lines[0].schemaVersion, 4);
   assert.equal(lines[0].meta.embedding_dims, "384");
 
   const memories = lines.filter((r) => r.type === "memory");

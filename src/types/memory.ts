@@ -16,6 +16,12 @@ export type EntityType = "file" | "symbol" | "error_code" | "topic";
 
 export type LinkProvenance = "explicit" | "extracted" | "heuristic" | "unknown";
 
+export interface ExtractedLinkProvenance {
+  files: Record<string, Exclude<LinkProvenance, "unknown">>;
+  symbols: Record<string, Exclude<LinkProvenance, "unknown">>;
+  errorCodes: Record<string, Exclude<LinkProvenance, "unknown">>;
+}
+
 export type ReportFormat = "markdown" | "json";
 
 export interface HotModuleEntry {
@@ -136,6 +142,7 @@ export interface IngestedMemoryEvent {
   filePaths: string[];
   symbols: string[];
   errorCodes: string[];
+  linkProvenance?: ExtractedLinkProvenance;
   tags: string[];
   sourceAuthority: SourceAuthority;
   supersedesIds: string[];
@@ -352,6 +359,7 @@ export interface ExportedMemoryEntityRecord {
   entityType: EntityType;
   normalizedName: string;
   relationType: string;
+  provenance?: LinkProvenance;
 }
 
 export interface ExportedMemoryEdgeRecord {
