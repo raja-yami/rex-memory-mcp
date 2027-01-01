@@ -1,5 +1,8 @@
 import type { DiagnosticReport, ReportFormat } from "../types/memory.js";
 
+export const REPORT_PRIVACY_WARNING =
+  "Unredacted memory previews; review before sharing or committing this report.";
+
 function escapeMermaidLabel(value: string): string {
   return value.replaceAll('"', "'").replace(/[\r\n]+/g, " ").trim();
 }
@@ -51,10 +54,16 @@ export function formatDiagnosticReportMarkdown(
   const schemaLabel = report.migrationPending
     ? `v${report.schemaVersion} (migration pending)`
     : `v${report.schemaVersion}`;
-  const integrityBadge = report.integrity.ok ? "PASS" : "FAIL";
+  const integrity = report.integrity;
+  const integrityLine = integrity
+    ? `- **Integrity:** **${integrity.ok ? "PASS" : "FAIL"}** (sqlite: ${integrity.sqliteIntegrity.ok ? "ok" : "fail"}, fk_violations: ${integrity.foreignKeys.violations}, fts_ok: ${integrity.ftsIndex.ok}, orphans: entities=${integrity.orphans.memoryEntities}, edges=${integrity.orphans.memoryEdges}, superseded_by=${integrity.orphans.supersededBy})`
+    : "- **Integrity:** skipped (opt-in: pass `--check-integrity`)";
 
   const lines: string[] = [
     `# Rex Memory Diagnostic Report: ${report.displayName} (\`${report.repoId}\`)`,
+    "",
+    "> [!WARNING]",
+    `> **Privacy:** ${report.warning} Rex stores memory text unredacted; previews below may contain secrets, credentials, personal data, or internal paths.`,
     "",
     `- **Canonical Root:** \`${report.canonicalRoot}\``,
     `- **Database Path:** \`${report.dbPath}\` (${report.dbSizeBytes} bytes)`,
@@ -62,7 +71,7 @@ export function formatDiagnosticReportMarkdown(
     `- **Data Version:** ${report.dataVersion}`,
     `- **Latest Memory Update:** ${report.latestUpdatedAt ?? "none"}`,
     `- **Embedding Index:** \`${report.embeddingIndex.indexStatus}\` (model: \`${report.embeddingIndex.indexModel}\`, ${report.embeddingIndex.indexDimensions} dims; configured mode: \`${report.embeddingIndex.configuredMode}\`)`,
-    `- **Integrity:** **${integrityBadge}** (sqlite: ${report.integrity.sqliteIntegrity.ok ? "ok" : "fail"}, fk_violations: ${report.integrity.foreignKeys.violations}, fts_ok: ${report.integrity.ftsIndex.ok}, orphans: entities=${report.integrity.orphans.memoryEntities}, edges=${report.integrity.orphans.memoryEdges}, superseded_by=${report.integrity.orphans.supersededBy})`,
+    integrityLine,
     "",
   ];
 

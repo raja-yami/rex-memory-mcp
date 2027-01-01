@@ -65,13 +65,13 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (args.has("--check-integrity")) {
-    process.exitCode = await runCheckIntegrity(config, process.argv.slice(2));
+  if (args.has("--report")) {
+    process.exitCode = await runReport(config, process.argv.slice(2));
     return;
   }
 
-  if (args.has("--report")) {
-    process.exitCode = await runReport(config, process.argv.slice(2));
+  if (args.has("--check-integrity")) {
+    process.exitCode = await runCheckIntegrity(config, process.argv.slice(2));
     return;
   }
   const orchestrator = new MemoryPipelineOrchestrator(config);
@@ -394,8 +394,8 @@ async function runReport(config: RexConfig, argv: string[]): Promise<number> {
   let projectPath: string | undefined;
   let format: ReportFormat = "markdown";
   let checkLinks = false;
+  let checkIntegrity = false;
   let includeMermaid = false;
-  let outPath: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -412,12 +412,10 @@ async function runReport(config: RexConfig, argv: string[]): Promise<number> {
       format = next;
     } else if (arg === "--check-links") {
       checkLinks = true;
+    } else if (arg === "--check-integrity") {
+      checkIntegrity = true;
     } else if (arg === "--mermaid") {
       includeMermaid = true;
-    } else if (arg === "--out") {
-      const next = argv[++i];
-      if (!next || next.startsWith("--")) return fail("--out needs a file path.");
-      outPath = path.resolve(next);
     } else {
       return fail(`Unknown option '${arg}' for --report.`);
     }
@@ -428,18 +426,12 @@ async function runReport(config: RexConfig, argv: string[]): Promise<number> {
     const result = await orchestrator.generateReport({
       projectPath,
       checkLinks,
+      checkIntegrity,
       format,
       includeMermaid,
     });
-    if (outPath) {
-      fs.mkdirSync(path.dirname(outPath), { recursive: true });
-      fs.writeFileSync(outPath, result.output, "utf8");
-      process.stderr.write(
-        `[rex-memory] Wrote diagnostic report (${result.format}) for '${result.report.repoId}' to '${outPath}'.\n`
-      );
-    } else {
-      process.stdout.write(result.output);
-    }
+    // Stdout only (ADR 0004 #9): the operator redirects output if a file is wanted.
+    process.stdout.write(result.output);
     return 0;
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
@@ -461,7 +453,7 @@ function printHelpToStderr(): void {
       "  npx rex-memory-mcp --import   Import memories from a JSONL export (--import <file> [--mode merge|replace] [--confirm] [--from-repo <id>|--allow-repo-remap])",
       "  npx rex-memory-mcp --map-repos List DBs & propose legacy->new repo_id mappings (add --from <old_id> --confirm to merge safely)",
       "  npx rex-memory-mcp --check-integrity Run read-only SQLite, FTS5, foreign-key, and orphan integrity check",
-      "  npx rex-memory-mcp --report   Print deterministic read-only diagnostic summary (--project <path>, --check-links, --format markdown|json, --mermaid, --out <file>)",
+      "  npx rex-memory-mcp --report   Print deterministic read-only diagnostic summary to stdout (--project <path>, --check-links, --check-integrity, --format markdown|json, --mermaid)",
       "  npx rex-memory-mcp --version  Print version",
       "  npx rex-memory-mcp --help     Show this help message",
       "",

@@ -93,6 +93,25 @@ test("extractCodeEntities tags provenance, suppresses ecosystem/prose noise, rej
   );
 });
 
+test("Backticked ecosystem names stay extracted code references while prose mentions stay filtered", async () => {
+  const { extractCodeEntities } = await import("../src/core/code-extractor.ts");
+
+  const backticked = extractCodeEntities("Resolver wraps the `GraphQL` schema loader and `SQLite` adapter.");
+  assert.equal(backticked.symbols.includes("GraphQL"), true);
+  assert.equal(backticked.symbols.includes("SQLite"), true);
+  assert.equal(backticked.provenance.symbols["graphql"], "extracted");
+  assert.equal(backticked.provenance.symbols["sqlite"], "extracted");
+
+  const prose = extractCodeEntities("Resolver wraps the GraphQL schema loader and SQLite adapter.");
+  assert.equal(prose.symbols.includes("GraphQL"), false);
+  assert.equal(prose.symbols.includes("SQLite"), false);
+  assert.equal(Object.hasOwn(prose.provenance.symbols, "graphql"), false);
+
+  // File names inside backticks still belong to file paths, not symbols.
+  const fileTick = extractCodeEntities("See `config.json` for defaults.");
+  assert.equal(fileTick.symbols.includes("config.json"), false);
+});
+
 test("Schema v3 -> v4 migration backs up v0.2.0 DB before DDL, defaults links to unknown, is idempotent, and aborts fail-safe", async (t) => {
   // 1. Fail-safe abort when backup fails
   const blocked = await legacyProject(t, "v0.2.0-memory-384.sql");

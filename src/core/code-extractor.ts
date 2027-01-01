@@ -33,7 +33,8 @@ const WEB_TLD_REGEX =
 const FILE_EXT_SYMBOL_REGEX =
   /\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|go|rs|java|kt|cs|cpp|c|h|sql|md|yml|yaml|toml|sh|ps1|db|lock)$/i;
 
-// Ecosystem/platform proper nouns suppressed from automatic extraction (never blocks explicit symbols).
+// Ecosystem/platform proper nouns suppressed from unbackticked heuristic prose extraction only
+// (never blocks explicit symbols or backticked code references).
 const STOP_SYMBOLS = new Set([
   "JavaScript",
   "TypeScript",
@@ -215,9 +216,8 @@ export function extractCodeEntities(
   while ((match = BACKTICK_SYMBOL_REGEX.exec(content)) !== null) {
     const sym = match[1];
     if (!sym || sym.includes("/") || FILE_EXT_SYMBOL_REGEX.test(sym)) continue;
-    if (!STOP_SYMBOLS_LOWER.has(sym.toLowerCase())) {
-      recordEntry(symbols, provenance.symbols, sym, "extracted", 25);
-    }
+    // Backticks mark deliberate code references, so ecosystem names (`GraphQL`, `SQLite`) are kept.
+    recordEntry(symbols, provenance.symbols, sym, "extracted", 25);
   }
 
   CAMEL_OR_PASCAL_REGEX.lastIndex = 0;

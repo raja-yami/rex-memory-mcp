@@ -6,7 +6,7 @@ import { checkLinkHealth } from "../core/link-checker.js";
 import { logger } from "../core/logger.js";
 import { formatRepositoryExport } from "../core/memory-export.js";
 import { parseAndValidateImportJsonl } from "../core/memory-import.js";
-import { formatDiagnosticReport } from "../core/memory-report.js";
+import { formatDiagnosticReport, REPORT_PRIVACY_WARNING } from "../core/memory-report.js";
 import {
   buildRepoMappingPlan,
   exportLegacyRepoToJsonl,
@@ -627,11 +627,13 @@ export class MemoryPipelineOrchestrator {
   public async generateReport(params?: {
     projectPath?: string;
     checkLinks?: boolean;
+    checkIntegrity?: boolean;
     format?: ReportFormat;
     includeMermaid?: boolean;
   }): Promise<{ report: DiagnosticReport; format: ReportFormat; output: string }> {
     const format: ReportFormat = params?.format ?? "markdown";
     const checkLinks = params?.checkLinks === true;
+    const checkIntegrity = params?.checkIntegrity === true;
     const includeMermaid = params?.includeMermaid === true;
     const identity = this.repoResolver.resolve(params?.projectPath);
 
@@ -650,7 +652,7 @@ export class MemoryPipelineOrchestrator {
       const stats = adapter.getStats();
       const index = adapter.getEmbeddingIndexState();
       const schema = adapter.getSchemaInfo();
-      const integrity = adapter.checkIntegrity();
+      const integrity = checkIntegrity ? adapter.checkIntegrity() : undefined;
       const summary = adapter.getDiagnosticSummary();
       const linkHealth = checkLinks
         ? checkLinkHealth(identity.canonicalRoot, adapter.listActiveFilePaths())
@@ -658,6 +660,7 @@ export class MemoryPipelineOrchestrator {
       const notice = indexNotice(index.status);
 
       const diagnostic: DiagnosticReport = {
+        warning: REPORT_PRIVACY_WARNING,
         repoId: identity.repoId,
         displayName: identity.displayName,
         canonicalRoot: identity.canonicalRoot,
@@ -681,7 +684,8 @@ export class MemoryPipelineOrchestrator {
           indexModel: index.indexModel,
           indexDimensions: index.indexDimensions,
         },
-        integrity,
+        integrityCheck: integrity === undefined ? "skipped" : "performed",
+        ...(integrity === undefined ? {} : { integrity }),
         ...(linkHealth === undefined ? {} : { linkHealth }),
         entityCountsByType: summary.entityCountsByType,
         provenanceCounts: summary.provenanceCounts,

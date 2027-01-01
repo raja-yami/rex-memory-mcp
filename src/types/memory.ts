@@ -68,6 +68,8 @@ export interface DiagnosticStorageSummary {
 }
 
 export interface DiagnosticReport {
+  /** Privacy notice: previews contain unredacted memory text. */
+  warning: string;
   repoId: string;
   displayName: string;
   canonicalRoot: string;
@@ -91,7 +93,9 @@ export interface DiagnosticReport {
     indexModel: string;
     indexDimensions: number;
   };
-  integrity: IntegrityReport;
+  /** `performed` only when `--check-integrity` is passed; otherwise `integrity` is absent. */
+  integrityCheck: "performed" | "skipped";
+  integrity?: IntegrityReport;
   linkHealth?: LinkHealthReport;
   entityCountsByType: Record<EntityType, number>;
   provenanceCounts: Record<LinkProvenance, number>;

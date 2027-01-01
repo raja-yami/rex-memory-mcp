@@ -91,8 +91,8 @@ test("CLI --report is byte-for-byte deterministic across markdown, json, and mer
     });
   });
 
-  const md1 = runCli(["--report", "--project", project], { REX_MEMORY_DIR: dataDir });
-  const md2 = runCli(["--report", "--project", project], { REX_MEMORY_DIR: dataDir });
+  const md1 = runCli(["--report", "--project", project, "--check-integrity"], { REX_MEMORY_DIR: dataDir });
+  const md2 = runCli(["--report", "--project", project, "--check-integrity"], { REX_MEMORY_DIR: dataDir });
   assert.equal(md1.status, 0, md1.stderr);
   assert.equal(md2.status, 0, md2.stderr);
   assert.equal(md1.stdout, md2.stdout, "default markdown report must be byte-for-byte deterministic");
@@ -104,8 +104,8 @@ test("CLI --report is byte-for-byte deterministic across markdown, json, and mer
   assert.match(md1.stdout, /Supersede Chains/);
   assert.match(md1.stdout, /Integrity:.*PASS/);
 
-  const json1 = runCli(["--report", "--project", project, "--format", "json"], { REX_MEMORY_DIR: dataDir });
-  const json2 = runCli(["--report", "--project", project, "--format", "json"], { REX_MEMORY_DIR: dataDir });
+  const json1 = runCli(["--report", "--project", project, "--format", "json", "--check-integrity"], { REX_MEMORY_DIR: dataDir });
+  const json2 = runCli(["--report", "--project", project, "--format", "json", "--check-integrity"], { REX_MEMORY_DIR: dataDir });
   assert.equal(json1.status, 0, json1.stderr);
   assert.equal(json2.status, 0, json2.stderr);
   assert.equal(json1.stdout, json2.stdout, "json report must be byte-for-byte deterministic");
@@ -128,6 +128,31 @@ test("CLI --report is byte-for-byte deterministic across markdown, json, and mer
   assert.equal(mer1.stdout, mer2.stdout, "mermaid markdown report must be byte-for-byte deterministic");
   assert.match(mer1.stdout, /```mermaid\nflowchart LR/);
   assert.match(mer1.stdout, /src\/auth\/jwt\.ts/);
+
+  // Privacy warning is present in both formats.
+  assert.match(md1.stdout, /> \[!WARNING\]\n> \*\*Privacy:\*\* Unredacted memory previews/);
+  assert.equal(parsed.integrityCheck, "performed");
+  assert.match(parsed.warning, /^Unredacted memory previews/);
+
+  // Integrity check is opt-in: without --check-integrity it is reported as skipped, never as a fake PASS.
+  const defaultMd = runCli(["--report", "--project", project], { REX_MEMORY_DIR: dataDir });
+  assert.equal(defaultMd.status, 0, defaultMd.stderr);
+  assert.match(defaultMd.stdout, /Integrity:\*\* skipped \(opt-in: pass `--check-integrity`\)/);
+  assert.doesNotMatch(defaultMd.stdout, /Integrity:.*PASS/);
+  const defaultJson = JSON.parse(
+    runCli(["--report", "--project", project, "--format", "json"], { REX_MEMORY_DIR: dataDir }).stdout
+  );
+  assert.equal(defaultJson.integrityCheck, "skipped");
+  assert.equal(Object.hasOwn(defaultJson, "integrity"), false);
+  assert.match(defaultJson.warning, /^Unredacted memory previews/);
+
+  // Stdout only (ADR 0004 #9): --out is rejected and nothing is written to disk.
+  const outFile = path.join(root, "MEMORY_REPORT.md");
+  const outRes = runCli(["--report", "--project", project, "--out", outFile], { REX_MEMORY_DIR: dataDir });
+  assert.equal(outRes.status, 1);
+  assert.match(outRes.stderr, /Unknown option '--out' for --report/);
+  assert.equal(outRes.stdout, "");
+  assert.equal(fs.existsSync(outFile), false);
 });
 
 test("CLI --report --check-links reports missing files and warns clearly on partial scans (>500 unique paths)", async (t) => {

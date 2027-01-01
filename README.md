@@ -155,10 +155,15 @@ node dist/index.js --map-repos --project /path/to/moved-repo --from <old_repo_id
 # Read-only SQLite, FTS5, foreign-key, and orphan integrity check
 node dist/index.js --check-integrity --project /path/to/repo
 
-# Deterministic read-only diagnostic report (Markdown by default; optional JSON, link health, Mermaid topology)
+# Deterministic read-only diagnostic report (stdout only; redirect output if you want a file)
+# Markdown is the default; includes an unredacted-preview privacy warning.
+# --check-links and --check-integrity are opt-in (skipped unless passed).
 node dist/index.js --report --project /path/to/repo --check-links --mermaid
-node dist/index.js --report --project /path/to/repo --check-links --format json
+node dist/index.js --report --project /path/to/repo --check-integrity
+node dist/index.js --report --project /path/to/repo --check-links --check-integrity --format json
 ```
+
+> **Entity case-sensitivity.** Entity graph matching is case-insensitive (`entities.normalized_name` is stored lowercased), while original file and symbol casing is preserved in `memories.file_paths_json` and `symbols_json` (used by `check_links`).
 
 ### Restoring from a backup
 
