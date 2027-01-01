@@ -4,18 +4,21 @@ All notable changes to this project are recorded here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-01
+
 ### Fixed
 
-- Mark `memory_retrieve` with `idempotentHint: false` to reflect access counter writes.
+- Mark `memory_retrieve` with `idempotentHint: false` to reflect uncached `access_count` writes, and amend ADR 0002 (`docs/decisions/0002-readonly-inspection-path.md`) to match.
 - Preserve distinct explicit path spellings within one memory for case-sensitive link checks while sharing normalized graph entities.
 
 ### Changed
 
 - Reconcile SQLite and FTS5 rows in linear passes during integrity checks on schema v4.
+- Unify the `memory_store` input schema across guard modes so optional `topic` and `reasoning` fields are accepted consistently, screened when `REX_BLOCK_SECRETS` is enabled, and discarded before persistence.
 
 ### Added
 
-- Opt in with `REX_BLOCK_SECRETS=1` or `true` to reject likely credentials before store, merge or import writes.
+- Opt in with `REX_BLOCK_SECRETS=1` or `true` (off by default, best-effort pattern filter) to reject likely credentials atomically before store, merge, or JSONL `--import` writes, reporting redacted `SECRET_DETECTED` errors with batch entry indices (`entries[i].<field>`), 1-based import line numbers (`line N`), or merge field names.
 
 ## [0.4.0] - 2027-01-01
 
@@ -114,6 +117,7 @@ Commit `9e0f5c6`: "feat: initial release of Rex Memory MCP v0.1.0".
 - Hybrid retrieval with BM25 (FTS5) and vectors (`sqlite-vec`), with a lazy ONNX embedding model and a BM25-only fallback.
 - Conflict resolution by content hash, `topic_key`, and `source_authority`.
 
+[0.4.1]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/raja-yami/rex-memory-mcp/compare/v0.1.1...v0.2.0

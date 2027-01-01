@@ -13,7 +13,7 @@ import {
 } from "./types/schemas.js";
 
 export const SERVER_NAME = "rex-memory-mcp";
-export const SERVER_VERSION = "0.4.0";
+export const SERVER_VERSION = "0.4.1";
 
 export function createRexMcpServer(orchestrator: MemoryPipelineOrchestrator): McpServer {
   const mcpServer = new McpServer(
